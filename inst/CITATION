@@ -1,0 +1,17 @@
+bibentry(bibtype="Article",
+         title = "adapt3: adaptive dynamics and community projection in the R programming language",
+         author      = c(person(given = "Richard P.", family = "Shefferson")),
+         journal     = "Methods in Ecology and Evolution",
+         address     = "Cambridge, United Kingdom",
+         year        = "2026",
+         volume      = "17",
+         number      = "6",
+         pages       = "1719-1725",
+         doi         = "10.1111/2041-210x.70298",
+         url         = "https://doi.org/10.1111/2041-210x.70298",
+	
+         header      = "To cite adapt3 in publications, please use:",
+         textVersion = paste("Richard P. Shefferson (2026). ",
+                             "adapt3: adaptive dynamics and community projection in the R programming language. ",
+                             "Methods in Ecology and Evolution 17(6): 1719-1725.")
+)

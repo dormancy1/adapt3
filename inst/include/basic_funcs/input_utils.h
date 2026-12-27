@@ -29,7 +29,7 @@ namespace AdaptInputs {
   //' 
   //' @name character_vectorizer
   //' 
-  //' @param output The output reference, passed by reference.
+  //' @param output The output vector, passed by reference.
   //' @param input The input vector, treated as an \code{RObject}.
   //' @param argument_name The name of the argument used as \code{input}, given as
   //' a String.
@@ -112,7 +112,7 @@ namespace AdaptInputs {
   //' 
   //' @name integer_vectorizer
   //' 
-  //' @param output The output reference, passed by reference.
+  //' @param output The output vector, passed by reference.
   //' @param input The input vector, treated as an \code{RObject}.
   //' @param argument_name The name of the argument used as \code{input}, given as
   //' a String.
@@ -272,7 +272,7 @@ namespace AdaptInputs {
   //' 
   //' @name numeric_vectorizer
   //' 
-  //' @param output The output reference, passed by reference.
+  //' @param output The output vector, passed by reference.
   //' @param input The input vector, treated as an \code{RObject}.
   //' @param argument_name The name of the argument used as \code{input}, given as
   //' a String.

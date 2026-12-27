@@ -1162,7 +1162,7 @@ namespace AdaptMats {
     NumericVector jsizebgroups2zi = as<NumericVector>(jsizebproxy["zerogroups2"]);
     NumericVector jsizecgroups2zi = as<NumericVector>(jsizecproxy["zerogroups2"]);
     
-    NumericVector dud_groups2zi(jsizecyearzi.length());
+    NumericVector dud_groups2zi(survgroups2.length());
     
     NumericVector sizegroups1zi = as<NumericVector>(sizeproxy["zerogroups1"]);
     NumericVector sizebgroups1zi = as<NumericVector>(sizebproxy["zerogroups1"]);
@@ -1172,7 +1172,7 @@ namespace AdaptMats {
     NumericVector jsizebgroups1zi = as<NumericVector>(jsizebproxy["zerogroups1"]);
     NumericVector jsizecgroups1zi = as<NumericVector>(jsizecproxy["zerogroups1"]);
     
-    NumericVector dud_groups1zi(jsizecyearzi.length());
+    NumericVector dud_groups1zi(survgroups1.length());
     
     // Rcout << "mazurekd f ";
     

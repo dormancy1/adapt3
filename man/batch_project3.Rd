@@ -145,7 +145,10 @@ ahistorical MPM (default); \code{4}, age-by-stage MPM; and \code{5}, Leslie
 
 \item{entry_time}{An optional integer vector giving the entry time for each
 MPM into the projection. Defaults to a zero vector with the length of the
-number of MPMs, as given either by argument \code{mpms} or \code{vrms}.}
+number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+In deterministic projections, annual matrices and covariates are matched to
+time steps, so that projection from an entry time of 2, for example, starts
+with the matrix for time step 2 rather than with the first matrix.}
 
 \item{sp_density}{An optional argument for use with \code{vrm_input} objects
 that specifies the spatial density to be used in each time step. If used,

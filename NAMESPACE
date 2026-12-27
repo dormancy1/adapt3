@@ -14,12 +14,18 @@ export(trait_axis)
 import(Rcpp)
 import(graphics)
 importFrom(Rcpp,evalCpp)
-importFrom(grDevices,palette)
-importFrom(grDevices,xy.coords)
-importFrom(graphics,.filled.contour)
-importFrom(graphics,contour)
-importFrom(graphics,lines)
-importFrom(methods,as)
-importFrom(methods,is)
+importFrom(grDevices,
+  palette,
+  xy.coords
+)
+importFrom(graphics,
+  .filled.contour,
+  contour,
+  lines
+)
+importFrom(methods,
+  as,
+  is
+)
 importFrom(stats,var)
 useDynLib(adapt3)

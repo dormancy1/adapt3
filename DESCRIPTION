@@ -1,8 +1,8 @@
 Package: adapt3
 Type: Package
 Title: Adaptive Dynamics and Community Matrix Model Projections
-Version: 2.0.9
-Date: 2026-06-07
+Version: 2.0.9.9000
+Date: 2026-12-28
 Authors@R: c(person(given = "Richard P.", family = "Shefferson",
              email = "cdorm@g.ecc.u-tokyo.ac.jp", role = c("aut", "cre"),
              comment=c(ORCID="0000-0002-5234-3131")))
@@ -22,4 +22,4 @@ BugReports: https://github.com/dormancy1/adapt3/issues
 Suggests: knitr, rmarkdown, testthat
 VignetteBuilder: knitr, rmarkdown
 NeedsCompilation: yes
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.2

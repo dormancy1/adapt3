@@ -95,6 +95,9 @@
 #' @param entry_time An optional integer vector giving the entry time for each
 #' MPM into the projection. Defaults to a zero vector with the length of the
 #' number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+#' In deterministic projections, annual matrices and covariates are matched to
+#' time steps, so that projection from an entry time of 2, for example, starts
+#' with the matrix for time step 2 rather than with the first matrix.
 #' @param density_vr An optional list of data frames of class
 #' \code{lefkoDensVR}, which provide details for density dependence in vital
 #' rate models and have been created with function
@@ -506,7 +509,10 @@ NULL
 #' @param entry_time An optional integer vector giving the entry time for each
 #' variant into each simulation. Defaults to a zero vector with length equal to
 #' the number of variants to run concurrently in each simulation, as given by
-#' argument \code{var_per_run}.
+#' argument \code{var_per_run}. In deterministic projections, annual matrices
+#' and covariates are matched to time steps, so that projection from an entry
+#' time of 2, for example, starts with the matrix for time step 2 rather than
+#' with the first matrix.
 #' @param density_vr An optional data frame of class \code{lefkoDensVR}, which
 #' provides details for density dependence in vital rate models and has been
 #' created with function \code{link[lefko3]{density_vr}()}. Can only be used
@@ -1932,6 +1938,9 @@ NULL
 #' @param entry_time An optional integer vector giving the entry time for each
 #' MPM into the projection. Defaults to a zero vector with the length of the
 #' number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+#' In deterministic projections, annual matrices and covariates are matched to
+#' time steps, so that projection from an entry time of 2, for example, starts
+#' with the matrix for time step 2 rather than with the first matrix.
 #' @param sp_density An optional argument for use with \code{vrm_input} objects
 #' that specifies the spatial density to be used in each time step. If used,
 #' may either be a numeric vector giving a single spatial density for each
@@ -2279,6 +2288,9 @@ project3 <- function(mpms = NULL, vrms = NULL, stageframes = NULL, supplements =
 #' @param entry_time An optional integer vector giving the entry time for each
 #' MPM into the projection. Defaults to a zero vector with the length of the
 #' number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+#' In deterministic projections, annual matrices and covariates are matched to
+#' time steps, so that projection from an entry time of 2, for example, starts
+#' with the matrix for time step 2 rather than with the first matrix.
 #' @param sp_density An optional argument for use with \code{vrm_input} objects
 #' that specifies the spatial density to be used in each time step. If used,
 #' may either be a numeric vector giving a single spatial density for each
@@ -2604,9 +2616,12 @@ batch_project3 <- function(used_mpms = NULL, givenrate = NULL, offset = NULL, mu
 #' @param entry_time An optional integer vector giving the entry time for each
 #' variant into each simulation. Defaults to a zero vector with length equal to
 #' the number of variants to run concurrently in each simulation, as given by
-#' argument \code{var_per_run}. Note that if two variants are to be run at a
-#' time, as in a pairwise invasion analysis, then the length of the vector
-#' should be equal to 2.
+#' argument \code{var_per_run}. In deterministic projections, annual matrices
+#' and covariates are matched to time steps, so that projection from an entry
+#' time of 2, for example, starts with the matrix for time step 2 rather than
+#' with the first matrix. Note that if two variants are to be run at a time, as
+#' in a pairwise invasion analysis, then the length of the vector should be
+#' equal to 2.
 #' @param sp_density An optional argument for use with argument \code{vrm} that
 #' specifies the spatial density to be used in each time step. If used, then
 #' may either be a numeric vector giving a single spatial density for each

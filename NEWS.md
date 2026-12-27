@@ -1,4 +1,42 @@
-# adapt3 2.X\0.9 (2026-06-07)
+# adapt3 2.0.9.9000 (20XX-XX-XX)
+
+## USER-VISIBLE CHANGES
+
+* Functions project3() and invade3() now yield a warning if vrm_input objects
+  include annual covariate terms, which are not supported and are ignored.
+
+* Functions project3() and invade3() now yield a warning if the chosen patch
+  occurs in several populations.
+
+## BUG FIXES
+
+* Functions project3() and invade3() now use annual matrices in the correct order.
+  Previously, the order depended on the C++ library used to compile the package.
+  On Linux, projections with 14 or more annual matrices used them in the wrong
+  order, and applied year weights given in tweights to the wrong years.
+
+* Populations sharing the same patch name are no longer mixed in projections.
+
+* All objects created with vrm_import() can now be used. Previously, most led to
+  errors.
+
+* Stage group coefficients are now assigned correctly when stage groups are not
+  numbered consecutively from 0, or are not given in order.
+
+* Patches are now matched by exact name in function-based projections.
+
+* Function project3() now uses all values in ind_terms, and only the years given
+  in argument years, when matrices are developed prior to projection.
+
+* Values of ind_terms, dev_terms, and sp_density are now matched to time steps.
+  Previously, each replicate continued from the last values used in the previous
+  replicate, and trait optimization in invade3() could skip values.
+
+* MPMs entering a deterministic projection after time 0 now start with the annual
+  matrix and covariates for that time step in all cases. Previously, function
+  project3() started with the first annual matrix, unless force_fb = TRUE.
+
+# adapt3 2.0.9 (2026-06-07)
 
 ## USER-VISIBLE CHANGES
 

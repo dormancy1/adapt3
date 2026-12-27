@@ -39,6 +39,13 @@ using namespace LefkoUtils;
 // 16. Nullable<RObject> supplements_replacer  Create New Supplements List With Old Supplements Input and New Data Frame
 // 17. void leslie_stageframe_updater  Update Leslie MPM Info for VRM Input with Stageframe
 // 18. void batch_supplement_alterator  Adjust Supplement Data Frame for Batch Projection
+// 
+// 19. CharacterVector vrm_indcov_names  Find Names of Categorical Individual Covariate Levels
+// 20. CharacterVector all_groups  Create Vector of All Stage Groups Starting From 0
+// 21. bool vrm_uses_effects  Test Whether Any Coefficient Is Set for Given Main Effects
+// 22. void annucov_warning  Warn If Annual Covariate Coefficients Are Used
+// 23. IntegerVector poppatch_indices  Find Matrices of a Single Population and Patch
+// 24. int step_index  Find Index of Cycled Input Value for a Time Step
 
 
 namespace AdaptUtils {
@@ -4625,6 +4632,201 @@ namespace AdaptUtils {
     current_supplement["offset"] = current_offset;
     current_supplement["multiplier"] = current_multiplier;
   }
+  
+  //' Find Names of Categorical Individual Covariate Levels
+  //' 
+  //' @name vrm_indcov_names
+  //' 
+  //' @param vrm The \code{vrm_input} object.
+  //' @param letter The individual covariate: \code{a}, \code{b}, or \code{c}.
+  //' 
+  //' @return The level names, or \code{"none"} if the covariate is not used.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline CharacterVector vrm_indcov_names(const List& vrm, const std::string& letter) {
+    std::string frame_name = "indcov" + letter + "2_frame";
+    CharacterVector level_names = {"none"};
+    
+    if (vrm.containsElementNamed(frame_name.c_str())) {
+      DataFrame indcov_frame = as<DataFrame>(vrm[frame_name]);
+      level_names = as<CharacterVector>(indcov_frame["indcov" + letter]);
+    }
+    return level_names;
+  }
+  
+  //' Create Vector of All Stage Groups Starting From 0
+  //' 
+  //' Stage group coefficients are looked up by group number, and so vectors of
+  //' coefficients must cover all groups from 0 to the highest group number.
+  //' 
+  //' @name all_groups
+  //' 
+  //' @param group_names The groups given in the \code{vrm_input} object.
+  //' @param stageframe The stageframe.
+  //' 
+  //' @return A character vector of group numbers. If any group name is not a
+  //' non-negative integer, then \code{group_names} is returned.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline CharacterVector all_groups(const CharacterVector& group_names,
+    const DataFrame& stageframe) {
+    
+    int max_group {0};
+    
+    for (int i = 0; i < static_cast<int>(group_names.length()); i++) {
+      std::string current_name = as<std::string>(group_names(i));
+      if (current_name.empty() || current_name.size() > 6 ||
+          current_name.find_first_not_of("0123456789") != std::string::npos) {
+        return group_names;
+      }
+      max_group = std::max(max_group, std::stoi(current_name));
+    }
+    
+    if (stageframe.containsElementNamed("group")) {
+      IntegerVector stage_groups = as<IntegerVector>(stageframe["group"]);
+      for (int i = 0; i < static_cast<int>(stage_groups.length()); i++) {
+        if (!IntegerVector::is_na(stage_groups(i))) {
+          max_group = std::max(max_group, static_cast<int>(stage_groups(i)));
+        }
+      }
+    }
+    
+    IntegerVector group_numbers = seq(0, max_group);
+    return as<CharacterVector>(group_numbers);
+  }
+  
+  //' Test Whether Any Coefficient Is Set for Given Main Effects
+  //' 
+  //' @name vrm_uses_effects
+  //' 
+  //' @param vrm The \code{vrm_input} object.
+  //' @param effects The names of the main effects, as in \code{vrm_frame}.
+  //' 
+  //' @return \code{TRUE} if any coefficient involving these effects is not 0,
+  //' including in interactions and in data frames of categorical covariates.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline bool vrm_uses_effects(const List& vrm, const std::vector<std::string>& effects) {
+    List frames = List::create(as<DataFrame>(vrm["vrm_frame"]));
+    
+    for (const std::string& effect : effects) {
+      std::string frame_name = effect + "_frame";
+      if (vrm.containsElementNamed(frame_name.c_str())) {
+        frames.push_back(as<DataFrame>(vrm[frame_name]));
+      }
+    }
+    
+    for (int i = 0; i < static_cast<int>(frames.length()); i++) {
+      DataFrame current_frame = as<DataFrame>(frames(i));
+      int current_rows = static_cast<int>(current_frame.nrows());
+      LogicalVector used_rows (current_rows, (i > 0));
+      
+      if (i == 0) {
+        for (const char* effect_column : {"main_effect_1", "main_effect_2"}) {
+          if (!current_frame.containsElementNamed(effect_column)) continue;
+          CharacterVector effect_names = as<CharacterVector>(current_frame[effect_column]);
+          
+          for (int j = 0; j < current_rows; j++) {
+            for (const std::string& effect : effects) {
+              if (effect_names(j) == effect) used_rows(j) = true;
+            }
+          }
+        }
+      }
+      
+      for (int k = 0; k < static_cast<int>(current_frame.size()); k++) {
+        if (!Rf_isNumeric(current_frame[k]) || Rf_isFactor(current_frame[k])) continue;
+        NumericVector current_coefs = as<NumericVector>(current_frame[k]);
+        
+        for (int j = 0; j < current_rows; j++) {
+          if (used_rows(j) && !NumericVector::is_na(current_coefs(j)) &&
+              current_coefs(j) != 0.0) return true;
+        }
+      }
+    }
+    return false;
+  }
+  
+  //' Warn If Annual Covariate Coefficients Are Used
+  //' 
+  //' Annual covariates are not supported in \code{adapt3} projections.
+  //' 
+  //' @name annucov_warning
+  //' 
+  //' @param vrm The \code{vrm_input} object.
+  //' 
+  //' @return No value is returned.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline void annucov_warning(const List& vrm) {
+    if (!vrm.containsElementNamed("vrm_frame")) return;
+    
+    if (vrm_uses_effects(vrm, {"annucova2", "annucova1", "annucovb2", "annucovb1",
+        "annucovc2", "annucovc1"})) {
+      Rf_warningcall(R_NilValue, "%s", "Annual covariate terms in vrm_input objects are not supported, and will be ignored.");
+    }
+  }
+  
+  //' Find Matrices of a Single Population and Patch
+  //' 
+  //' @name poppatch_indices
+  //' 
+  //' @param labels The \code{labels} data frame of a \code{lefkoMat} object.
+  //' @param patch The name of the patch.
+  //' 
+  //' @return The C++ indices of matrices from the patch. If this patch name
+  //' occurs in several populations, then only matrices from the first population
+  //' with that patch are used, with a warning.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline IntegerVector poppatch_indices(const DataFrame& labels, String patch) {
+    CharacterVector labels_patch = as<CharacterVector>(labels["patch"]);
+    IntegerVector patch_indices = index_l3(labels_patch, patch);
+    
+    if (!labels.containsElementNamed("pop") || patch_indices.length() == 0) {
+      return patch_indices;
+    }
+    
+    CharacterVector labels_pop = as<CharacterVector>(labels["pop"]);
+    IntegerVector used_indices;
+    
+    for (int i = 0; i < static_cast<int>(patch_indices.length()); i++) {
+      if (labels_pop(patch_indices(i)) == labels_pop(patch_indices(0))) {
+        used_indices.push_back(patch_indices(i));
+      }
+    }
+    
+    if (used_indices.length() < patch_indices.length()) {
+      std::string pop_name = as<std::string>(labels_pop(patch_indices(0)));
+      std::string message = "The chosen patch occurs in several populations. Only matrices from population " +
+        pop_name + " will be used.";
+      Rf_warningcall(R_NilValue, "%s", message.c_str());
+    }
+    return used_indices;
+  }
+  
+  //' Find Index of Cycled Input Value for a Time Step
+  //' 
+  //' @name step_index
+  //' 
+  //' @param time_step The time step, starting from 0.
+  //' @param num_values The number of input values, which are cycled.
+  //' 
+  //' @return The C++ index of the value to use. Equals 0 if \code{time_step} is
+  //' negative or no values exist.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline int step_index(int time_step, int num_values) {
+    if (time_step < 0 || num_values < 1) return 0;
+    return time_step % num_values;
+  }
 }
+
 
 #endif

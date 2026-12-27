@@ -135,6 +135,9 @@ using namespace AdaptUtils;
 //' @param entry_time An optional integer vector giving the entry time for each
 //' MPM into the projection. Defaults to a zero vector with the length of the
 //' number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+//' In deterministic projections, annual matrices and covariates are matched to
+//' time steps, so that projection from an entry time of 2, for example, starts
+//' with the matrix for time step 2 rather than with the first matrix.
 //' @param density_vr An optional list of data frames of class
 //' \code{lefkoDensVR}, which provide details for density dependence in vital
 //' rate models and have been created with function
@@ -518,6 +521,7 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
         }
         
         if (!found_vrmi) AdaptUtils::pop_error2("vrms", "a list of vrm_input objects", "", 1);
+        AdaptUtils::annucov_warning(chosen_vrm);
       } else AdaptUtils::pop_error2("vrms", "a list of vrm_input objects", "", 1);
     }
     
@@ -2495,11 +2499,12 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       CharacterVector effects_names = clone(main_effect_1);
       
       CharacterVector main_effect_2;
-      if (main_effect_1.length() > 20) {
+      if (vrm_frame.containsElementNamed("main_effect_2")) {
         main_effect_2 = as<CharacterVector>(vrm_frame["main_effect_2"]);
         
         for (int i = 0; i < main_effect_1.length(); i++) {
-          if (i > 16) {
+          // Main effects have no second term
+          if (!CharacterVector::is_na(main_effect_2(i)) && main_effect_2(i) != "") {
             effects_names(i) += ":";
             effects_names(i) += main_effect_2(i);
           }
@@ -2511,7 +2516,6 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       CharacterVector group_names = as<CharacterVector>(group2_frame["groups"]);
       
       bool zi_yn = false;
-      int vrm_length = vrm_frame.length();
       
       NumericVector surv_num = as<NumericVector>(vrm_frame["surv"]);
       NumericVector obs_num = as<NumericVector>(vrm_frame["obs"]);
@@ -2654,7 +2658,7 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       
       NumericVector dud_zi;
       
-      if (vrm_length > 16) {
+      if (vrm_frame.containsElementNamed("fec_zi")) {
         // Rcout << "cleanup3 R13    ";
         
         zi_yn = true;
@@ -3589,7 +3593,7 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       
       bool current_check = false;
       for (int i = 0; i < modelparams.length(); i++) {
-        for (int j = 0; j < 17; j++) {
+        for (int j = 0; j < main_effect_1.length(); j++) {
           current_check = stringcompare_hard(as<std::string>(mainparams(i)), 
             as<std::string>(main_effect_1(j)));
           
@@ -3601,15 +3605,18 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
         _["mainparams"] = mainparams, _["modelparams"] = modelparams);
       
       CharacterVector current_mainyears = as<CharacterVector>(year_list(i));
-      CharacterVector current_maingroups = as<CharacterVector>(group2_frame["groups"]);
+      
+      // Coefficients are looked up by group number, so all groups from 0 are needed
+      CharacterVector current_maingroups = AdaptUtils::all_groups(group_names,
+        as<DataFrame>(stageframe_list(i)));
       CharacterVector current_mainpatches = as<CharacterVector>(patch_frame["patches"]);
       
-      DataFrame indcova2_frame = as<DataFrame>(current_vrm["indcova2_frame"]);
-      DataFrame indcovb2_frame = as<DataFrame>(current_vrm["indcovb2_frame"]);
-      DataFrame indcovc2_frame = as<DataFrame>(current_vrm["indcovc2_frame"]);
-      CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-      CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-      CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+      CharacterVector current_mainindcova =
+        AdaptUtils::vrm_indcov_names(current_vrm, "a");
+      CharacterVector current_mainindcovb =
+        AdaptUtils::vrm_indcov_names(current_vrm, "b");
+      CharacterVector current_mainindcovc =
+        AdaptUtils::vrm_indcov_names(current_vrm, "c");
       
       List surv_proxy = LefkoUtils::modelextract(current_surv_model,
         current_paramnames, current_mainyears, current_mainpatches,
@@ -3701,26 +3708,30 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
   if (funcbased) { // Also set this up to check indcovs
     bool check_for_override {true};
     
-    if (max(total_years_vec) > prep_mats) check_for_override = false;
-    if (max(sp_density_num_vec) > prep_mats) check_for_override = false;
-    if (max(dev_terms_num_vec) > prep_mats) check_for_override = false;
-    if (max(inda_terms_num_vec) > prep_mats) check_for_override = false;
-    if (max(indb_terms_num_vec) > prep_mats) check_for_override = false;
-    if (max(indc_terms_num_vec) > prep_mats) check_for_override = false;
-    if (max(inda_terms_cat_vec) > prep_mats) check_for_override = false;
-    if (max(indb_terms_cat_vec) > prep_mats) check_for_override = false;
-    if (max(indc_terms_cat_vec) > prep_mats) check_for_override = false;
-    
-    IntegerVector found_maxes = {max(total_years_vec), max(sp_density_num_vec),
-      max(dev_terms_num_vec), max(inda_terms_num_vec), max(indb_terms_num_vec),
-      max(indc_terms_num_vec), max(inda_terms_cat_vec), max(indb_terms_cat_vec),
-      max(indc_terms_cat_vec)};
-    
-    IntegerVector unique_maxes = sort_unique(found_maxes);
-    if (static_cast<int>(unique_maxes.length()) > 2) {
-      check_for_override = false;
-    } else if (static_cast<int>(unique_maxes.length()) == 2) {
-      if (unique_maxes(0) != 0) check_for_override = false;
+    // Matrices can only be built in advance if every sequence of input values in a
+    // vrm_input object has the same length
+    for (int i = 0; i < vrm_count; i++) {
+      IntegerVector found_calls = {static_cast<int>(as<CharacterVector>(year_list(i)).length()),
+        sp_density_num_vec(i), dev_terms_num_vec(i), inda_terms_num_vec(i),
+        indb_terms_num_vec(i), indc_terms_num_vec(i), inda_terms_cat_vec(i),
+        indb_terms_cat_vec(i), indc_terms_cat_vec(i)};
+      
+      if (max(found_calls) > prep_mats) check_for_override = false;
+      
+      IntegerVector unique_calls = sort_unique(found_calls);
+      if (static_cast<int>(unique_calls.length()) > 2) {
+        check_for_override = false;
+      } else if (static_cast<int>(unique_calls.length()) == 2) {
+        if (unique_calls(0) != 0) check_for_override = false;
+      }
+      
+      // Covariates in time t-1 differ between the first and later cycles through
+      // the values in ind_terms, and so need matrices built at each time step
+      IntegerVector ind_calls = {inda_terms_num_vec(i), indb_terms_num_vec(i),
+        indc_terms_num_vec(i), inda_terms_cat_vec(i), indb_terms_cat_vec(i),
+        indc_terms_cat_vec(i)};
+      if (max(ind_calls) > 1 && AdaptUtils::vrm_uses_effects(as<List>(vrm_list(i)),
+          {"indcova1", "indcovb1", "indcovc1"})) check_for_override = false;
     }
     
     if (check_for_override && !force_fb && !stochastic) fb_override = true;
@@ -3773,12 +3784,12 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       DataFrame patch_frame = as<DataFrame>(current_vrm_unextract["patch_frame"]);
       CharacterVector current_mainpatches = as<CharacterVector>(patch_frame["patches"]);
       
-      DataFrame indcova2_frame = as<DataFrame>(current_vrm_unextract["indcova2_frame"]);
-      DataFrame indcovb2_frame = as<DataFrame>(current_vrm_unextract["indcovb2_frame"]);
-      DataFrame indcovc2_frame = as<DataFrame>(current_vrm_unextract["indcovc2_frame"]);
-      CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-      CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-      CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+      CharacterVector current_mainindcova =
+        AdaptUtils::vrm_indcov_names(current_vrm_unextract, "a");
+      CharacterVector current_mainindcovb =
+        AdaptUtils::vrm_indcov_names(current_vrm_unextract, "b");
+      CharacterVector current_mainindcovc =
+        AdaptUtils::vrm_indcov_names(current_vrm_unextract, "c");
       
       // Rcout << "cleanup3 T3    ";
       
@@ -3797,7 +3808,7 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       IntegerVector dev_num_counter (vrm_count);
       IntegerVector sp_density_counter (vrm_count);
       
-      IntegerVector found_calls = {total_years_vec(i), sp_density_num_vec(i),
+      IntegerVector found_calls = {static_cast<int>(no_mainyears), sp_density_num_vec(i),
         dev_terms_num_vec(i), inda_terms_num_vec(i), indb_terms_num_vec(i),
         indc_terms_num_vec(i), inda_terms_cat_vec(i), indb_terms_cat_vec(i),
         indc_terms_cat_vec(i)};
@@ -3817,16 +3828,22 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
         
         CharacterVector current_year = as<CharacterVector>(current_mainyears(year_counter(i)));
         for (int z = 0; z < static_cast<int>(current_mainpatches.length()); z++) {
-          if (LefkoUtils::stringcompare_simple(String(patch_vec(i)),
-              String(current_mainpatches(z)), false)) patchnumber = z;
+          if (stringcompare_hard(String(patch_vec(i)),
+              String(current_mainpatches(z)))) patchnumber = z;
         }
         
-        if (inda_num_terms_counter(i) >= inda_terms_num_vec(i)) inda_num_terms_counter(i) = 0;
-        if (indb_num_terms_counter(i) >= indb_terms_num_vec(i)) indb_num_terms_counter(i) = 0;
-        if (indc_num_terms_counter(i) >= indc_terms_num_vec(i)) indc_num_terms_counter(i) = 0;
-        if (inda_cat_terms_counter(i) >= inda_terms_cat_vec(i)) inda_cat_terms_counter(i) = 0;
-        if (indb_cat_terms_counter(i) >= indb_terms_cat_vec(i)) indb_cat_terms_counter(i) = 0;
-        if (indc_cat_terms_counter(i) >= indc_terms_cat_vec(i)) indc_cat_terms_counter(i) = 0;
+        inda_num_terms_counter(i) = AdaptUtils::step_index(j, inda_terms_num_vec(i));
+        inda_num_terms_previous(i) = AdaptUtils::step_index(j - 1, inda_terms_num_vec(i));
+        indb_num_terms_counter(i) = AdaptUtils::step_index(j, indb_terms_num_vec(i));
+        indb_num_terms_previous(i) = AdaptUtils::step_index(j - 1, indb_terms_num_vec(i));
+        indc_num_terms_counter(i) = AdaptUtils::step_index(j, indc_terms_num_vec(i));
+        indc_num_terms_previous(i) = AdaptUtils::step_index(j - 1, indc_terms_num_vec(i));
+        inda_cat_terms_counter(i) = AdaptUtils::step_index(j, inda_terms_cat_vec(i));
+        inda_cat_terms_previous(i) = AdaptUtils::step_index(j - 1, inda_terms_cat_vec(i));
+        indb_cat_terms_counter(i) = AdaptUtils::step_index(j, indb_terms_cat_vec(i));
+        indb_cat_terms_previous(i) = AdaptUtils::step_index(j - 1, indb_terms_cat_vec(i));
+        indc_cat_terms_counter(i) = AdaptUtils::step_index(j, indc_terms_cat_vec(i));
+        indc_cat_terms_previous(i) = AdaptUtils::step_index(j - 1, indc_terms_cat_vec(i));
         
         List current_ind_terms_num = ind_terms_num_list(i);
         List current_ind_terms_cat = ind_terms_cat_list(i);
@@ -3860,12 +3877,11 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
           DataFrame used_dv_df = as<DataFrame>(dev_terms_list(i));
           int used_dv_df_size = static_cast<int>(used_dv_df.size());
         
-          if (dev_num_counter(i) >= dev_terms_num_vec(i)) dev_num_counter(i) = 0;
+          dev_num_counter(i) = AdaptUtils::step_index(j, dev_terms_num_vec(i));
           
           for (int j = 0; j < used_dv_df_size; j++) {
             dv_terms(j) = used_dv_df(dev_num_counter(i), j);
           }
-          dev_num_counter(i) = dev_num_counter(i) + 1;
         }
         
         bool dvr_bool {false};
@@ -3926,12 +3942,10 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
         double dens_sp {1.0};
         
         if (sp_density_num_vec(i) > 0) {
-          if (sp_density_counter(i) >= sp_density_num_vec(i)) sp_density_counter(i) = 0;
+          sp_density_counter(i) = AdaptUtils::step_index(j, sp_density_num_vec(i));
           
           NumericVector current_sp_density = as<NumericVector>(sp_density_list(i));
           dens_sp = current_sp_density(sp_density_counter(i));
-          
-          sp_density_counter(i) = sp_density_counter(i) + 1;
         }
         
         NumericVector dens_n (14, 1.0); // This needs to be updated with the actual pop size
@@ -4366,8 +4380,7 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
       throw Rcpp::exception("Value for argument year not found.", false);
     }
     
-    CharacterVector mpm_labels_patch = as<CharacterVector>(chosen_labels["patch"]);
-    IntegerVector pvis = index_l3(mpm_labels_patch, patch_vec(i));
+    IntegerVector pvis = AdaptUtils::poppatch_indices(chosen_labels, patch_vec(i));
     
     if (static_cast<int>(pvis.length()) == 0) {
       throw Rcpp::exception("Value for argument patch not found.", false);
@@ -4391,8 +4404,9 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
         }
       }
       
-      IntegerVector chosen_mats_pre = intersect(pvis, yvis);
-      chosen_mats = chosen_mats_pre;
+      // Rcpp function intersect() does not keep the order of matrices
+      IntegerVector chosen_mats_pre = sort_unique(as<IntegerVector>(intersect(pvis, yvis)));
+      chosen_mats = chosen_mats_pre;      chosen_mats = chosen_mats_pre;
       
     } else {
       IntegerVector chosen_mats_pre = sort_unique(pvis);
@@ -4433,12 +4447,11 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
         
         int mat_tracker {0};
         for (int k = 0; k < times; k++) {
-          if (k >= entry_time_vec(i)) {
-            if (mat_tracker >= chosen_mats_length) mat_tracker = 0;
-            
-            years_topull_pre(k) = chosen_mats(mat_tracker);
-            mat_tracker++;
-          }
+          // Matrices are matched to time steps even prior to entry
+          if (mat_tracker >= chosen_mats_length) mat_tracker = 0;
+          
+          years_topull_pre(k) = chosen_mats(mat_tracker);
+          mat_tracker++;        
         }
         years_topull = years_topull_pre;
         
@@ -5048,6 +5061,7 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
     
     IntegerVector year_counter (vrm_count);
     
+    
     for (int current_time = 0; current_time < times; current_time++) {
       // Rcout << "project3_fb_core c current_time: " << current_time << "          ";
       
@@ -5181,16 +5195,15 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
           DataFrame patch_frame = as<DataFrame>(current_vrm_unextract["patch_frame"]);
           CharacterVector current_mainpatches = as<CharacterVector>(patch_frame["patches"]);
           
-          // Not sure if we need the next bit
-          DataFrame indcova2_frame = as<DataFrame>(current_vrm_unextract["indcova2_frame"]);
-          DataFrame indcovb2_frame = as<DataFrame>(current_vrm_unextract["indcovb2_frame"]);
-          DataFrame indcovc2_frame = as<DataFrame>(current_vrm_unextract["indcovc2_frame"]);
-          CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-          CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-          CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+          CharacterVector current_mainindcova =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "a");
+          CharacterVector current_mainindcovb =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "b");
+          CharacterVector current_mainindcovc =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "c");
           
           // Counter resets
-          if (year_counter(i) >= no_mainyears || current_time == 0) year_counter(i) = 0;
+          year_counter(i) = AdaptUtils::step_index(current_time, no_mainyears);
           int yearnumber {0};
           
           if (!stochastic) {
@@ -5207,12 +5220,18 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
             throw Rcpp::exception("Value for argument patch not found.", false);
           }
           int patchnumber = pvis(0);
-          if (inda_num_terms_counter(i) >= inda_terms_num_vec(i)) inda_num_terms_counter(i) = 0;
-          if (indb_num_terms_counter(i) >= indb_terms_num_vec(i)) indb_num_terms_counter(i) = 0;
-          if (indc_num_terms_counter(i) >= indc_terms_num_vec(i)) indc_num_terms_counter(i) = 0;
-          if (inda_cat_terms_counter(i) >= inda_terms_cat_vec(i)) inda_cat_terms_counter(i) = 0;
-          if (indb_cat_terms_counter(i) >= indb_terms_cat_vec(i)) indb_cat_terms_counter(i) = 0;
-          if (indc_cat_terms_counter(i) >= indc_terms_cat_vec(i)) indc_cat_terms_counter(i) = 0;
+          inda_num_terms_counter(i) = AdaptUtils::step_index(current_time, inda_terms_num_vec(i));
+          inda_num_terms_previous(i) = AdaptUtils::step_index(current_time - 1, inda_terms_num_vec(i));
+          indb_num_terms_counter(i) = AdaptUtils::step_index(current_time, indb_terms_num_vec(i));
+          indb_num_terms_previous(i) = AdaptUtils::step_index(current_time - 1, indb_terms_num_vec(i));
+          indc_num_terms_counter(i) = AdaptUtils::step_index(current_time, indc_terms_num_vec(i));
+          indc_num_terms_previous(i) = AdaptUtils::step_index(current_time - 1, indc_terms_num_vec(i));
+          inda_cat_terms_counter(i) = AdaptUtils::step_index(current_time, inda_terms_cat_vec(i));
+          inda_cat_terms_previous(i) = AdaptUtils::step_index(current_time - 1, inda_terms_cat_vec(i));
+          indb_cat_terms_counter(i) = AdaptUtils::step_index(current_time, indb_terms_cat_vec(i));
+          indb_cat_terms_previous(i) = AdaptUtils::step_index(current_time - 1, indb_terms_cat_vec(i));
+          indc_cat_terms_counter(i) = AdaptUtils::step_index(current_time, indc_terms_cat_vec(i));
+          indc_cat_terms_previous(i) = AdaptUtils::step_index(current_time - 1, indc_terms_cat_vec(i));
           
           List current_ind_terms_num = ind_terms_num_list(i);
           List current_ind_terms_cat = ind_terms_cat_list(i);
@@ -5247,12 +5266,11 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
             DataFrame used_dv_df = as<DataFrame>(dev_terms_list(i));
             int used_dv_df_size = static_cast<int>(used_dv_df.size());
           
-            if (dev_num_counter(i) >= dev_terms_num_vec(i)) dev_num_counter(i) = 0;
+            dev_num_counter(i) = AdaptUtils::step_index(current_time, dev_terms_num_vec(i));
             
             for (int j = 0; j < used_dv_df_size; j++) {
               dv_terms(j) = used_dv_df(dev_num_counter(i), j);
             }
-            dev_num_counter(i) = dev_num_counter(i) + 1;
           }
           
           bool dvr_bool {false};
@@ -5313,12 +5331,10 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
           double dens_sp {1.0};
           
           if (sp_density_num_vec(i) > 0) {
-            if (sp_density_counter(i) >= sp_density_num_vec(i)) sp_density_counter(i) = 0;
+            sp_density_counter(i) = AdaptUtils::step_index(current_time, sp_density_num_vec(i));
             
             NumericVector current_sp_density = as<NumericVector>(sp_density_list(i));
             dens_sp = current_sp_density(sp_density_counter(i));
-            
-            sp_density_counter(i) = sp_density_counter(i) + 1;
           }
           
           NumericVector dens_n (14, 1.0); // This needs to be updated with the actual pop size
@@ -5478,20 +5494,6 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
           double N_current = accu(running_popvec_vrm);
           N_vrm(i, (current_time + 1)) = N_current;
           
-          inda_num_terms_previous(i) = static_cast<int>(inda_num_terms_counter(i));
-          indb_num_terms_previous(i) = static_cast<int>(indb_num_terms_counter(i));
-          indc_num_terms_previous(i) = static_cast<int>(indc_num_terms_counter(i));
-          inda_cat_terms_previous(i) = static_cast<int>(inda_cat_terms_counter(i));
-          indb_cat_terms_previous(i) = static_cast<int>(indb_cat_terms_counter(i));
-          indc_cat_terms_previous(i) = static_cast<int>(indc_cat_terms_counter(i));
-          
-          inda_num_terms_counter(i) = inda_num_terms_counter(i) + 1;
-          indb_num_terms_counter(i) = indb_num_terms_counter(i) + 1;
-          indc_num_terms_counter(i) = indc_num_terms_counter(i) + 1;
-          inda_cat_terms_counter(i) = inda_cat_terms_counter(i) + 1;
-          indb_cat_terms_counter(i) = indb_cat_terms_counter(i) + 1;
-          indc_cat_terms_counter(i) = indc_cat_terms_counter(i) + 1;
-          
           running_popvecs(i) = running_popvec_vrm;
           pops_out.col(current_time + 1) = running_popvec_vrm;
           
@@ -5511,7 +5513,6 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
           
           agg_density_pre(current_rep, current_time + 1) = agg_density_pre(current_rep, current_time + 1) + aN_current;
         }
-        year_counter(i) = year_counter(i) + 1;
         
         reps_out(current_rep) = pops_out;
         comm_out_pre(i) = reps_out;
@@ -5610,6 +5611,9 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
 //' @param entry_time An optional integer vector giving the entry time for each
 //' MPM into the projection. Defaults to a zero vector with the length of the
 //' number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+//' In deterministic projections, annual matrices and covariates are matched to
+//' time steps, so that projection from an entry time of 2, for example, starts
+//' with the matrix for time step 2 rather than with the first matrix.
 //' @param sp_density An optional argument for use with \code{vrm_input} objects
 //' that specifies the spatial density to be used in each time step. If used,
 //' may either be a numeric vector giving a single spatial density for each
@@ -6308,6 +6312,9 @@ List project3 (Nullable<RObject> mpms  = R_NilValue,
 //' @param entry_time An optional integer vector giving the entry time for each
 //' MPM into the projection. Defaults to a zero vector with the length of the
 //' number of MPMs, as given either by argument \code{mpms} or \code{vrms}.
+//' In deterministic projections, annual matrices and covariates are matched to
+//' time steps, so that projection from an entry time of 2, for example, starts
+//' with the matrix for time step 2 rather than with the first matrix.
 //' @param sp_density An optional argument for use with \code{vrm_input} objects
 //' that specifies the spatial density to be used in each time step. If used,
 //' may either be a numeric vector giving a single spatial density for each
@@ -8250,7 +8257,10 @@ Rcpp::List batch_project3 (Nullable<RObject> used_mpms = R_NilValue,
 //' @param entry_time An optional integer vector giving the entry time for each
 //' variant into each simulation. Defaults to a zero vector with length equal to
 //' the number of variants to run concurrently in each simulation, as given by
-//' argument \code{var_per_run}.
+//' argument \code{var_per_run}. In deterministic projections, annual matrices
+//' and covariates are matched to time steps, so that projection from an entry
+//' time of 2, for example, starts with the matrix for time step 2 rather than
+//' with the first matrix.
 //' @param density_vr An optional data frame of class \code{lefkoDensVR}, which
 //' provides details for density dependence in vital rate models and has been
 //' created with function \code{link[lefko3]{density_vr}()}. Can only be used
@@ -8492,6 +8502,7 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
     
     if (is<List>(vrm)) {
       vrm_list = as<List>(vrm);
+      AdaptUtils::annucov_warning(vrm_list);
       
       if (format.isNotNull()) {
         if (is<NumericVector>(format) || is<IntegerVector>(format)) {
@@ -10459,11 +10470,12 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
     CharacterVector effects_names = clone(main_effect_1);
     
     CharacterVector main_effect_2;
-    if (main_effect_1.length() > 20) {
+    if (vrm_frame.containsElementNamed("main_effect_2")) {
       main_effect_2 = as<CharacterVector>(vrm_frame["main_effect_2"]);
       
       for (int i = 0; i < main_effect_1.length(); i++) {
-        if (i > 16) {
+        // Main effects have no second term
+        if (!CharacterVector::is_na(main_effect_2(i)) && main_effect_2(i) != "") {
           effects_names(i) += ":";
           effects_names(i) += main_effect_2(i);
         }
@@ -10475,7 +10487,6 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
     CharacterVector group_names = as<CharacterVector>(group2_frame["groups"]);
     
     bool zi_yn = false;
-    int vrm_length = vrm_frame.length();
     
     NumericVector surv_num = as<NumericVector>(vrm_frame["surv"]);
     NumericVector obs_num = as<NumericVector>(vrm_frame["obs"]);
@@ -10618,7 +10629,7 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
     
     NumericVector dud_zi;
     
-    if (vrm_length > 16) {
+    if (vrm_frame.containsElementNamed("fec_zi")) {
       zi_yn = true;
       
       sizea_zi = as<NumericVector>(vrm_frame["sizea_zi"]);
@@ -11545,7 +11556,7 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
     
     bool current_check = false;
     for (int i = 0; i < modelparams.length(); i++) {
-      for (int j = 0; j < 17; j++) {
+      for (int j = 0; j < main_effect_1.length(); j++) {
         current_check = stringcompare_hard(as<std::string>(mainparams(i)), 
           as<std::string>(main_effect_1(j)));
         if (current_check) modelparams(i) = main_effect_1(j);
@@ -11558,15 +11569,17 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
     CharacterVector current_mainyears = as<CharacterVector>(year_vec);
     //unsigned int no_mainyears = static_cast<unsigned int>(current_mainyears.length());
     
-    CharacterVector current_maingroups = as<CharacterVector>(group2_frame["groups"]);
+    // Coefficients are looked up by group number, so all groups from 0 are needed
+    CharacterVector current_maingroups = AdaptUtils::all_groups(group_names,
+      final_stageframe);
     CharacterVector current_mainpatches = as<CharacterVector>(patch_frame["patches"]);
     
-    DataFrame indcova2_frame = as<DataFrame>(current_vrm["indcova2_frame"]);
-    DataFrame indcovb2_frame = as<DataFrame>(current_vrm["indcovb2_frame"]);
-    DataFrame indcovc2_frame = as<DataFrame>(current_vrm["indcovc2_frame"]);
-    CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-    CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-    CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+    CharacterVector current_mainindcova =
+      AdaptUtils::vrm_indcov_names(current_vrm, "a");
+    CharacterVector current_mainindcovb =
+      AdaptUtils::vrm_indcov_names(current_vrm, "b");
+    CharacterVector current_mainindcovc =
+      AdaptUtils::vrm_indcov_names(current_vrm, "c");
     
     List surv_proxy = modelextract(current_surv_model, current_paramnames,
       current_mainyears, current_mainpatches, current_maingroups,
@@ -13385,29 +13398,34 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
           
           int patchnumber = 0;
           for (int ptl = 0; ptl < static_cast<int>(current_mainpatches.length()); ptl++) {
-            if (LefkoUtils::stringcompare_simple(String(patch_vec(0)),
-                String(current_mainpatches(ptl)), false)) patchnumber = ptl;
+            if (stringcompare_hard(String(patch_vec(0)),
+                String(current_mainpatches(ptl)))) patchnumber = ptl;
           }
           
-          // Not sure if we need the next bit
-          DataFrame indcova2_frame = as<DataFrame>(current_vrm_unextract["indcova2_frame"]);
-          DataFrame indcovb2_frame = as<DataFrame>(current_vrm_unextract["indcovb2_frame"]);
-          DataFrame indcovc2_frame = as<DataFrame>(current_vrm_unextract["indcovc2_frame"]);
-          CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-          CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-          CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+          CharacterVector current_mainindcova =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "a");
+          CharacterVector current_mainindcovb =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "b");
+          CharacterVector current_mainindcovc =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "c");
           
           // Rcout << "ifosr A12        ";
           // Counter resets
           int yearnumber = current_times_vec(j); // year_counter
           CharacterVector current_year = as<CharacterVector>(current_mainyears(yearnumber));
           
-          if (inda_num_terms_counter(m) >= inda_terms_num_vec(0)) inda_num_terms_counter(m) = 0;
-          if (indb_num_terms_counter(m) >= indb_terms_num_vec(0)) indb_num_terms_counter(m) = 0;
-          if (indc_num_terms_counter(m) >= indc_terms_num_vec(0)) indc_num_terms_counter(m) = 0;
-          if (inda_cat_terms_counter(m) >= inda_terms_cat_vec(0)) inda_cat_terms_counter(m) = 0;
-          if (indb_cat_terms_counter(m) >= indb_terms_cat_vec(0)) indb_cat_terms_counter(m) = 0;
-          if (indc_cat_terms_counter(m) >= indc_terms_cat_vec(0)) indc_cat_terms_counter(m) = 0;
+          inda_num_terms_counter(m) = AdaptUtils::step_index(j, inda_terms_num_vec(0));
+          inda_num_terms_previous(m) = AdaptUtils::step_index(j - 1, inda_terms_num_vec(0));
+          indb_num_terms_counter(m) = AdaptUtils::step_index(j, indb_terms_num_vec(0));
+          indb_num_terms_previous(m) = AdaptUtils::step_index(j - 1, indb_terms_num_vec(0));
+          indc_num_terms_counter(m) = AdaptUtils::step_index(j, indc_terms_num_vec(0));
+          indc_num_terms_previous(m) = AdaptUtils::step_index(j - 1, indc_terms_num_vec(0));
+          inda_cat_terms_counter(m) = AdaptUtils::step_index(j, inda_terms_cat_vec(0));
+          inda_cat_terms_previous(m) = AdaptUtils::step_index(j - 1, inda_terms_cat_vec(0));
+          indb_cat_terms_counter(m) = AdaptUtils::step_index(j, indb_terms_cat_vec(0));
+          indb_cat_terms_previous(m) = AdaptUtils::step_index(j - 1, indb_terms_cat_vec(0));
+          indc_cat_terms_counter(m) = AdaptUtils::step_index(j, indc_terms_cat_vec(0));
+          indc_cat_terms_previous(m) = AdaptUtils::step_index(j - 1, indc_terms_cat_vec(0));
           
           List current_ind_terms_num = ind_terms_num_list(0);
           List current_ind_terms_cat = ind_terms_cat_list(0);
@@ -13443,7 +13461,7 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
           int vce_found {0};
           if (dev_terms_times_int > 0) {
             NumericMatrix used_dv_df = clone(as<NumericMatrix>(dev_terms_list(0)));
-            if (dev_num_counter(m) >= dev_terms_times_int) dev_num_counter(m) = 0;
+            dev_num_counter(m) = AdaptUtils::step_index(j, dev_terms_times_int);
             dv_terms = used_dv_df(_, dev_num_counter(m));
           }
           
@@ -13506,7 +13524,6 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
                   dv_terms(16) + indcovc_nta_sub(vce_track);
             }
           }
-          dev_num_counter(m) = dev_num_counter(m) + 1;
           
           bool dvr_bool {false};
           
@@ -13576,12 +13593,10 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
           double dens_sp {1.0};
           
           if (sp_density_num_vec(0) > 0) {
-            if (sp_density_counter(m) >= sp_density_num_vec(0)) sp_density_counter(m) = 0;
+            sp_density_counter(m) = AdaptUtils::step_index(j, sp_density_num_vec(0));
             
             NumericVector current_sp_density = as<NumericVector>(sp_density_list(0));
             dens_sp = current_sp_density(sp_density_counter(m));
-            
-            sp_density_counter(m) = sp_density_counter(m) + 1;
           }
           
           List current_mpm;
@@ -13742,20 +13757,6 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
           if (integeronly) running_popvec_vrm = floor(running_popvec_vrm);
           double N_current = arma::sum(running_popvec_vrm);
           N_mpm(m, (j + 1)) = N_current;
-          
-          inda_num_terms_previous(m) = static_cast<int>(inda_num_terms_counter(m));
-          indb_num_terms_previous(m) = static_cast<int>(indb_num_terms_counter(m));
-          indc_num_terms_previous(m) = static_cast<int>(indc_num_terms_counter(m));
-          inda_cat_terms_previous(m) = static_cast<int>(inda_cat_terms_counter(m));
-          indb_cat_terms_previous(m) = static_cast<int>(indb_cat_terms_counter(m));
-          indc_cat_terms_previous(m) = static_cast<int>(indc_cat_terms_counter(m));
-          
-          inda_num_terms_counter(m) = inda_num_terms_counter(m) + 1;
-          indb_num_terms_counter(m) = indb_num_terms_counter(m) + 1;
-          indc_num_terms_counter(m) = indc_num_terms_counter(m) + 1;
-          inda_cat_terms_counter(m) = inda_cat_terms_counter(m) + 1;
-          indb_cat_terms_counter(m) = indb_cat_terms_counter(m) + 1;
-          indc_cat_terms_counter(m) = indc_cat_terms_counter(m) + 1;
           
           running_popvecs(m) = running_popvec_vrm;
           pops_out.col(j + 1) = running_popvec_vrm;
@@ -16260,8 +16261,7 @@ void invade3_pre_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
   CharacterVector chosen_labels_names = as<CharacterVector>(chosen_labels.attr("names"));
   IntegerVector clm_y2 = index_l3(chosen_labels_names, "year2");
   
-  CharacterVector mpm_labels_patch = as<CharacterVector>(chosen_labels["patch"]);
-  IntegerVector pvis = index_l3(mpm_labels_patch, patch_vec(0)); // Is patch done properly?
+  IntegerVector pvis = AdaptUtils::poppatch_indices(chosen_labels, patch_vec(0));
   
   // Rcout << "invade3_pre_core g          ";
   if (clm_y2.length() > 0) {
@@ -16279,7 +16279,8 @@ void invade3_pre_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
       }
     }
     
-    IntegerVector chosen_mats_pre = intersect(pvis, yvis);
+    // Rcpp function intersect() does not keep the order of matrices
+    IntegerVector chosen_mats_pre = sort_unique(as<IntegerVector>(intersect(pvis, yvis)));
     chosen_mats = chosen_mats_pre;
   } else {
     IntegerVector chosen_mats_pre = sort_unique(pvis);
@@ -16809,17 +16810,17 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
           
           int patchnumber = 0;
           for (int ptl = 0; ptl < static_cast<int>(current_mainpatches.length()); ptl++) {
-            if (LefkoUtils::stringcompare_simple(String(patch_vec(0)),
-                String(current_mainpatches(ptl)), false)) patchnumber = ptl;
+            if (stringcompare_hard(String(patch_vec(0)),
+                String(current_mainpatches(ptl)))) patchnumber = ptl;
           }
           
           // Rcout << "invfb_project A8          ";
-          DataFrame indcova2_frame = as<DataFrame>(current_vrm_unextract["indcova2_frame"]);
-          DataFrame indcovb2_frame = as<DataFrame>(current_vrm_unextract["indcovb2_frame"]);
-          DataFrame indcovc2_frame = as<DataFrame>(current_vrm_unextract["indcovc2_frame"]);
-          CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-          CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-          CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+          CharacterVector current_mainindcova =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "a");
+          CharacterVector current_mainindcovb =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "b");
+          CharacterVector current_mainindcovc =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "c");
           
           // Rcout << "invfb_project A9          ";
           // Counter resets
@@ -16831,12 +16832,18 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
           CharacterVector current_year = as<CharacterVector>(current_mainyears(yearnumber));
           // Rcout << "invfb_project A11          ";
           
-          if (inda_num_terms_counter(i, m) >= inda_terms_num_vec(0)) inda_num_terms_counter(i, m) = 0;
-          if (indb_num_terms_counter(i, m) >= indb_terms_num_vec(0)) indb_num_terms_counter(i, m) = 0;
-          if (indc_num_terms_counter(i, m) >= indc_terms_num_vec(0)) indc_num_terms_counter(i, m) = 0;
-          if (inda_cat_terms_counter(i, m) >= inda_terms_cat_vec(0)) inda_cat_terms_counter(i, m) = 0;
-          if (indb_cat_terms_counter(i, m) >= indb_terms_cat_vec(0)) indb_cat_terms_counter(i, m) = 0;
-          if (indc_cat_terms_counter(i, m) >= indc_terms_cat_vec(0)) indc_cat_terms_counter(i, m) = 0;
+          inda_num_terms_counter(i, m) = AdaptUtils::step_index(j, inda_terms_num_vec(0));
+          inda_num_terms_previous(i, m) = AdaptUtils::step_index(j - 1, inda_terms_num_vec(0));
+          indb_num_terms_counter(i, m) = AdaptUtils::step_index(j, indb_terms_num_vec(0));
+          indb_num_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indb_terms_num_vec(0));
+          indc_num_terms_counter(i, m) = AdaptUtils::step_index(j, indc_terms_num_vec(0));
+          indc_num_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indc_terms_num_vec(0));
+          inda_cat_terms_counter(i, m) = AdaptUtils::step_index(j, inda_terms_cat_vec(0));
+          inda_cat_terms_previous(i, m) = AdaptUtils::step_index(j - 1, inda_terms_cat_vec(0));
+          indb_cat_terms_counter(i, m) = AdaptUtils::step_index(j, indb_terms_cat_vec(0));
+          indb_cat_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indb_terms_cat_vec(0));
+          indc_cat_terms_counter(i, m) = AdaptUtils::step_index(j, indc_terms_cat_vec(0));
+          indc_cat_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indc_terms_cat_vec(0));
           
           List current_ind_terms_num = ind_terms_num_list(0);
           List current_ind_terms_cat = ind_terms_cat_list(0);
@@ -16875,7 +16882,7 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
           int vce_found {0};
           if (dev_terms_times_int > 0) {
             NumericMatrix used_dv_df = as<NumericMatrix>(dev_terms_list(current_variant_index));
-            if (dev_num_counter(i, m) >= dev_terms_times_int) dev_num_counter(i, m) = 0;
+            dev_num_counter(i, m) = AdaptUtils::step_index(j, dev_terms_times_int);
             dv_terms = used_dv_df(_, dev_num_counter(i, m));
             
             var_corresponding_elems = find(variant_nta == (i + 1));
@@ -16940,7 +16947,6 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
                     dv_terms(16) + indcovc_nta_sub(vce_track);
               }
             }
-            dev_num_counter(i, m) = dev_num_counter(i, m) + 1;
           }
           
           // Rcout << "invfb_project A17a            ";
@@ -17026,12 +17032,10 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
           double dens_sp {1.0};
           
           if (sp_density_num_vec(0) > 0) {
-            if (sp_density_counter(i, m) >= sp_density_num_vec(0)) sp_density_counter(i, m) = 0;
+            sp_density_counter(i, m) = AdaptUtils::step_index(j, sp_density_num_vec(0));
             
             NumericVector current_sp_density = as<NumericVector>(sp_density_list(0));
             dens_sp = current_sp_density(sp_density_counter(i, m));
-            
-            sp_density_counter(i, m) = sp_density_counter(i, m) + 1;
           }
           
           List current_mpm;
@@ -17218,20 +17222,6 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
           if (integeronly) running_popvec_vrm = floor(running_popvec_vrm);
           double N_current = arma::sum(running_popvec_vrm);
           N_mpm(m, (j + 1), i) = N_current;
-          
-          inda_num_terms_previous(i, m) = static_cast<int>(inda_num_terms_counter(i, m));
-          indb_num_terms_previous(i, m) = static_cast<int>(indb_num_terms_counter(i, m));
-          indc_num_terms_previous(i, m) = static_cast<int>(indc_num_terms_counter(i, m));
-          inda_cat_terms_previous(i, m) = static_cast<int>(inda_cat_terms_counter(i, m));
-          indb_cat_terms_previous(i, m) = static_cast<int>(indb_cat_terms_counter(i, m));
-          indc_cat_terms_previous(i, m) = static_cast<int>(indc_cat_terms_counter(i, m));
-          
-          inda_num_terms_counter(i, m) = inda_num_terms_counter(i, m) + 1;
-          indb_num_terms_counter(i, m) = indb_num_terms_counter(i, m) + 1;
-          indc_num_terms_counter(i, m) = indc_num_terms_counter(i, m) + 1;
-          inda_cat_terms_counter(i, m) = inda_cat_terms_counter(i, m) + 1;
-          indb_cat_terms_counter(i, m) = indb_cat_terms_counter(i, m) + 1;
-          indc_cat_terms_counter(i, m) = indc_cat_terms_counter(i, m) + 1;
           
           running_popvecs(m) = running_popvec_vrm;
           pops_out.col(j + 1) = running_popvec_vrm;
@@ -17612,19 +17602,18 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           
           int patchnumber = 0;
           for (int ptl = 0; ptl < static_cast<int>(current_mainpatches.length()); ptl++) {
-            if (LefkoUtils::stringcompare_simple(String(patch_vec(0)),
-                String(current_mainpatches(ptl)), false)) patchnumber = ptl;
+            if (stringcompare_hard(String(patch_vec(0)),
+                String(current_mainpatches(ptl)))) patchnumber = ptl;
           }
           
           // Rcout << "invfb_optim A11        ";
           
-          // Not sure if we need the next bit
-          DataFrame indcova2_frame = as<DataFrame>(current_vrm_unextract["indcova2_frame"]);
-          DataFrame indcovb2_frame = as<DataFrame>(current_vrm_unextract["indcovb2_frame"]);
-          DataFrame indcovc2_frame = as<DataFrame>(current_vrm_unextract["indcovc2_frame"]);
-          CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-          CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-          CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+          CharacterVector current_mainindcova =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "a");
+          CharacterVector current_mainindcovb =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "b");
+          CharacterVector current_mainindcovc =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "c");
           
           // Rcout << "invfb_optim A12        ";
           // Counter resets
@@ -17632,12 +17621,18 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           CharacterVector current_year = as<CharacterVector>(current_mainyears(yearnumber));
           // Rcout << "invfb_optim A14        ";
           
-          if (inda_num_terms_counter(i, m) >= inda_terms_num_vec(0)) inda_num_terms_counter(i, m) = 0;
-          if (indb_num_terms_counter(i, m) >= indb_terms_num_vec(0)) indb_num_terms_counter(i, m) = 0;
-          if (indc_num_terms_counter(i, m) >= indc_terms_num_vec(0)) indc_num_terms_counter(i, m) = 0;
-          if (inda_cat_terms_counter(i, m) >= inda_terms_cat_vec(0)) inda_cat_terms_counter(i, m) = 0;
-          if (indb_cat_terms_counter(i, m) >= indb_terms_cat_vec(0)) indb_cat_terms_counter(i, m) = 0;
-          if (indc_cat_terms_counter(i, m) >= indc_terms_cat_vec(0)) indc_cat_terms_counter(i, m) = 0;
+          inda_num_terms_counter(i, m) = AdaptUtils::step_index(j, inda_terms_num_vec(0));
+          inda_num_terms_previous(i, m) = AdaptUtils::step_index(j - 1, inda_terms_num_vec(0));
+          indb_num_terms_counter(i, m) = AdaptUtils::step_index(j, indb_terms_num_vec(0));
+          indb_num_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indb_terms_num_vec(0));
+          indc_num_terms_counter(i, m) = AdaptUtils::step_index(j, indc_terms_num_vec(0));
+          indc_num_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indc_terms_num_vec(0));
+          inda_cat_terms_counter(i, m) = AdaptUtils::step_index(j, inda_terms_cat_vec(0));
+          inda_cat_terms_previous(i, m) = AdaptUtils::step_index(j - 1, inda_terms_cat_vec(0));
+          indb_cat_terms_counter(i, m) = AdaptUtils::step_index(j, indb_terms_cat_vec(0));
+          indb_cat_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indb_terms_cat_vec(0));
+          indc_cat_terms_counter(i, m) = AdaptUtils::step_index(j, indc_terms_cat_vec(0));
+          indc_cat_terms_previous(i, m) = AdaptUtils::step_index(j - 1, indc_terms_cat_vec(0));
           
           List current_ind_terms_num = ind_terms_num_list(0);
           List current_ind_terms_cat = ind_terms_cat_list(0);
@@ -17677,7 +17672,7 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           if (dev_terms_times_int > 0) {
             // Rcout << "invfb_optim A18        ";
             NumericMatrix used_dv_df = clone(as<NumericMatrix>(dev_terms_list(current_variant_index)));
-            if (dev_num_counter(i, 0) >= dev_terms_times_int) dev_num_counter(i, 0) = 0;
+            dev_num_counter(i, 0) = AdaptUtils::step_index(j, dev_terms_times_int);
             dv_terms = used_dv_df(_, dev_num_counter(i, 0));
           }
           
@@ -17743,7 +17738,6 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                   dv_terms(16) + indcovc_nta_sub(vce_track);
             }
           }
-          dev_num_counter(i, 0) = dev_num_counter(i, 0) + 1;
           
           // Rcout << "invfb_optim A22        ";
           List stdbv1 = as<List>(stageexpansion_ta_devterms_by_variant(current_variant_index));
@@ -17832,12 +17826,10 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           double dens_sp {1.0};
           
           if (sp_density_num_vec(0) > 0) {
-            if (sp_density_counter(i, m) >= sp_density_num_vec(0)) sp_density_counter(i, m) = 0;
+            sp_density_counter(i, m) = AdaptUtils::step_index(j, sp_density_num_vec(0));
             
             NumericVector current_sp_density = as<NumericVector>(sp_density_list(0));
             dens_sp = current_sp_density(sp_density_counter(i, m));
-            
-            sp_density_counter(i, m) = sp_density_counter(i, m) + 1;
           }
           
           List current_mpm;
@@ -18027,20 +18019,6 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           double N_current = arma::sum(running_popvec_vrm);
           N_mpm(m, (j + 1), i) = N_current;
           
-          inda_num_terms_previous(i, m) = static_cast<int>(inda_num_terms_counter(i, m));
-          indb_num_terms_previous(i, m) = static_cast<int>(indb_num_terms_counter(i, m));
-          indc_num_terms_previous(i, m) = static_cast<int>(indc_num_terms_counter(i, m));
-          inda_cat_terms_previous(i, m) = static_cast<int>(inda_cat_terms_counter(i, m));
-          indb_cat_terms_previous(i, m) = static_cast<int>(indb_cat_terms_counter(i, m));
-          indc_cat_terms_previous(i, m) = static_cast<int>(indc_cat_terms_counter(i, m));
-          
-          inda_num_terms_counter(i, m) = inda_num_terms_counter(i, m) + 1;
-          indb_num_terms_counter(i, m) = indb_num_terms_counter(i, m) + 1;
-          indc_num_terms_counter(i, m) = indc_num_terms_counter(i, m) + 1;
-          inda_cat_terms_counter(i, m) = inda_cat_terms_counter(i, m) + 1;
-          indb_cat_terms_counter(i, m) = indb_cat_terms_counter(i, m) + 1;
-          indc_cat_terms_counter(i, m) = indc_cat_terms_counter(i, m) + 1;
-          
           running_popvecs(m) = running_popvec_vrm;
           pops_out.col(j + 1) = running_popvec_vrm;
           
@@ -18129,19 +18107,18 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           
           int patchnumber = 0;
           for (int ptl = 0; ptl < static_cast<int>(current_mainpatches.length()); ptl++) {
-            if (LefkoUtils::stringcompare_simple(String(patch_vec(0)),
-                String(current_mainpatches(ptl)), false)) patchnumber = ptl;
+            if (stringcompare_hard(String(patch_vec(0)),
+                String(current_mainpatches(ptl)))) patchnumber = ptl;
           }
           
           // Rcout << "invfb_optim B11        ";
           
-          // Not sure if we need the next bit
-          DataFrame indcova2_frame = as<DataFrame>(current_vrm_unextract["indcova2_frame"]);
-          DataFrame indcovb2_frame = as<DataFrame>(current_vrm_unextract["indcovb2_frame"]);
-          DataFrame indcovc2_frame = as<DataFrame>(current_vrm_unextract["indcovc2_frame"]);
-          CharacterVector current_mainindcova = as<CharacterVector>(indcova2_frame["indcova"]);
-          CharacterVector current_mainindcovb = as<CharacterVector>(indcovb2_frame["indcovb"]);
-          CharacterVector current_mainindcovc = as<CharacterVector>(indcovc2_frame["indcovc"]);
+          CharacterVector current_mainindcova =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "a");
+          CharacterVector current_mainindcovb =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "b");
+          CharacterVector current_mainindcovc =
+            AdaptUtils::vrm_indcov_names(current_vrm_unextract, "c");
           
           // Rcout << "invfb_optim B12        ";
           // Counter resets
@@ -18149,12 +18126,18 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           CharacterVector current_year = as<CharacterVector>(current_mainyears(yearnumber));
           // Rcout << "invfb_optim B14        ";
           
-          if (inda_num_terms_counter(i, 0) >= inda_terms_num_vec(0)) inda_num_terms_counter(i, 0) = 0;
-          if (indb_num_terms_counter(i, 0) >= indb_terms_num_vec(0)) indb_num_terms_counter(i, 0) = 0;
-          if (indc_num_terms_counter(i, 0) >= indc_terms_num_vec(0)) indc_num_terms_counter(i, 0) = 0;
-          if (inda_cat_terms_counter(i, 0) >= inda_terms_cat_vec(0)) inda_cat_terms_counter(i, 0) = 0;
-          if (indb_cat_terms_counter(i, 0) >= indb_terms_cat_vec(0)) indb_cat_terms_counter(i, 0) = 0;
-          if (indc_cat_terms_counter(i, 0) >= indc_terms_cat_vec(0)) indc_cat_terms_counter(i, 0) = 0;
+          inda_num_terms_counter(i, 0) = AdaptUtils::step_index(j, inda_terms_num_vec(0));
+          inda_num_terms_previous(i, 0) = AdaptUtils::step_index(j - 1, inda_terms_num_vec(0));
+          indb_num_terms_counter(i, 0) = AdaptUtils::step_index(j, indb_terms_num_vec(0));
+          indb_num_terms_previous(i, 0) = AdaptUtils::step_index(j - 1, indb_terms_num_vec(0));
+          indc_num_terms_counter(i, 0) = AdaptUtils::step_index(j, indc_terms_num_vec(0));
+          indc_num_terms_previous(i, 0) = AdaptUtils::step_index(j - 1, indc_terms_num_vec(0));
+          inda_cat_terms_counter(i, 0) = AdaptUtils::step_index(j, inda_terms_cat_vec(0));
+          inda_cat_terms_previous(i, 0) = AdaptUtils::step_index(j - 1, inda_terms_cat_vec(0));
+          indb_cat_terms_counter(i, 0) = AdaptUtils::step_index(j, indb_terms_cat_vec(0));
+          indb_cat_terms_previous(i, 0) = AdaptUtils::step_index(j - 1, indb_terms_cat_vec(0));
+          indc_cat_terms_counter(i, 0) = AdaptUtils::step_index(j, indc_terms_cat_vec(0));
+          indc_cat_terms_previous(i, 0) = AdaptUtils::step_index(j - 1, indc_terms_cat_vec(0));
           
           List current_ind_terms_num = ind_terms_num_list(0);
           List current_ind_terms_cat = ind_terms_cat_list(0);
@@ -18194,7 +18177,7 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           if (dev_terms_times_int > 0) {
             // Rcout << "invfb_optim B18        ";
             NumericMatrix used_dv_df = clone(as<NumericMatrix>(dev_terms_list(current_variant_index)));
-            if (dev_num_counter(i, 0) >= dev_terms_times_int) dev_num_counter(i, 0) = 0;
+            dev_num_counter(i, 0) = AdaptUtils::step_index(j, dev_terms_times_int);
             dv_terms = used_dv_df(_, dev_num_counter(i, 0));
           }
           
@@ -18260,7 +18243,6 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                   dv_terms(16) + indcovc_nta_sub(vce_track);
             }
           }
-          dev_num_counter(i, 0) = dev_num_counter(i, 0) + 1;
           
           // Rcout << "invfb_optim B22        ";
           List stdbv2 = as<List>(stageexpansion_ta_devterms_by_variant(current_variant_index));
@@ -18348,12 +18330,10 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           double dens_sp {1.0};
           
           if (sp_density_num_vec(0) > 0) {
-            if (sp_density_counter(i, m) >= sp_density_num_vec(0)) sp_density_counter(i, m) = 0;
+            sp_density_counter(i, m) = AdaptUtils::step_index(j, sp_density_num_vec(0));
             
             NumericVector current_sp_density = as<NumericVector>(sp_density_list(0));
             dens_sp = current_sp_density(sp_density_counter(i, m));
-            
-            sp_density_counter(i, m) = sp_density_counter(i, m) + 1;
           }
           
           List current_mpm;
@@ -18537,20 +18517,6 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           if (integeronly) running_popvec_vrm = floor(running_popvec_vrm);
           double N_current = arma::sum(running_popvec_vrm);
           N_mpm(m, (j + 1), i) = N_current;
-          
-          inda_num_terms_previous(i, m) = static_cast<int>(inda_num_terms_counter(i, m));
-          indb_num_terms_previous(i, m) = static_cast<int>(indb_num_terms_counter(i, m));
-          indc_num_terms_previous(i, m) = static_cast<int>(indc_num_terms_counter(i, m));
-          inda_cat_terms_previous(i, m) = static_cast<int>(inda_cat_terms_counter(i, m));
-          indb_cat_terms_previous(i, m) = static_cast<int>(indb_cat_terms_counter(i, m));
-          indc_cat_terms_previous(i, m) = static_cast<int>(indc_cat_terms_counter(i, m));
-          
-          inda_num_terms_counter(i, m) = inda_num_terms_counter(i, m) + 1;
-          indb_num_terms_counter(i, m) = indb_num_terms_counter(i, m) + 1;
-          indc_num_terms_counter(i, m) = indc_num_terms_counter(i, m) + 1;
-          inda_cat_terms_counter(i, m) = inda_cat_terms_counter(i, m) + 1;
-          indb_cat_terms_counter(i, m) = indb_cat_terms_counter(i, m) + 1;
-          indc_cat_terms_counter(i, m) = indc_cat_terms_counter(i, m) + 1;
           
           running_popvecs(m) = running_popvec_vrm;
           pops_out.col(j + 1) = running_popvec_vrm;
@@ -19397,6 +19363,7 @@ void invade3_fb_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
       Rcout << "Beginning replicate " << (current_rep + 1) << endl;
     }
     
+    
     invfb_project(var_run_mat, surv_dev_nta, obs_dev_nta, size_dev_nta,
       sizeb_dev_nta, sizec_dev_nta, repst_dev_nta, fec_dev_nta, jsurv_dev_nta,
       jobs_dev_nta, jsize_dev_nta, jsizeb_dev_nta, jsizec_dev_nta,
@@ -19567,9 +19534,12 @@ void invade3_fb_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
 //' @param entry_time An optional integer vector giving the entry time for each
 //' variant into each simulation. Defaults to a zero vector with length equal to
 //' the number of variants to run concurrently in each simulation, as given by
-//' argument \code{var_per_run}. Note that if two variants are to be run at a
-//' time, as in a pairwise invasion analysis, then the length of the vector
-//' should be equal to 2.
+//' argument \code{var_per_run}. In deterministic projections, annual matrices
+//' and covariates are matched to time steps, so that projection from an entry
+//' time of 2, for example, starts with the matrix for time step 2 rather than
+//' with the first matrix. Note that if two variants are to be run at a time, as
+//' in a pairwise invasion analysis, then the length of the vector should be
+//' equal to 2.
 //' @param sp_density An optional argument for use with argument \code{vrm} that
 //' specifies the spatial density to be used in each time step. If used, then
 //' may either be a numeric vector giving a single spatial density for each
