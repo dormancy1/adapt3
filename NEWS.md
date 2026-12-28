@@ -2,6 +2,13 @@
 
 ## USER-VISIBLE CHANGES
 
+* Function invade3() now estimates fitness as the slope of log population size
+  against time, making it a true estimate of the dominant Lyapunov exponent. The
+  slope of untransformed population size was used previously. Fitness values
+  will differ from those of previous versions in all analyses, though their signs
+  should differ only rarely, mostly in stochastic simulations. Variants extinct
+  at the end of a simulation now have a fitness of -Inf.
+
 * Functions project3() and invade3() now yield a warning if vrm_input objects
   include annual covariate terms, which are not supported and are ignored.
 
@@ -9,6 +16,26 @@
   occurs in several populations.
 
 ## BUG FIXES
+
+* ESS values estimated by function invade3() with trait_optima = TRUE now agree
+  with pairwise invasibility plots in function-based analyses. Previously, trait
+  values were added twice to vital rate models in elasticity analyses, placing
+  sign changes in elasticity fitness at about half of the correct trait value.
+  The search for the ESS was then conducted between the wrong variants.
+
+* Trait values are no longer added twice in all function-based runs of function
+  invade3() in which argument dev_terms is used.
+
+* Elasticity analyses of traits with values including or spanning 0 now use the
+  same difference between resident and invader at all trait values. Previously,
+  resident and invader were identical at 0, making 0 appear to be an ESS.
+
+* The search for ESS values now works when fitness declines with the trait, no
+  longer gets stuck at the edge of the search area while reporting convergence, and
+  always reports the test point with fitness closest to 0.
+
+* Function invade3() no longer stops with errors when trait_optima = TRUE and
+  an ESS must be searched for, or when no ESS can be found.
 
 * Functions project3() and invade3() now use annual matrices in the correct order.
   Previously, the order depended on the C++ library used to compile the package.

@@ -575,6 +575,13 @@ plot.adaptInv <- function(x, res_variant = 1, inv_variant = 2, repl = 1,
     ifmat_simplified <- ifmat
     ifmat_simplified[which(ifmat < 0)] <- -1
     ifmat_simplified[which(ifmat > 0)] <- 1
+    
+    # Extinct invaders have fitness of -Inf, which contour() cannot handle
+    if (any(ifmat == -Inf, na.rm = TRUE)) {
+      lowest_fitness <- min(c(-1e-08, ifmat[is.finite(ifmat)]))
+      ifmat[which(ifmat == -Inf)] <- lowest_fitness
+    }
+    
     found_levels <- unique(as.vector(ifmat_simplified))
     xylim <- range(found_levels, finite = TRUE)
     
@@ -697,7 +704,10 @@ plot.adaptInv <- function(x, res_variant = 1, inv_variant = 2, repl = 1,
     used_lty <- 1
     
     if (auto_ylim) {
-      further_args$ylim <- c(min(used_fitness, na.rm = TRUE), max(used_fitness, na.rm = TRUE))
+      # Extinct invaders have fitness of -Inf, and are not plotted
+      finite_fitness <- used_fitness[is.finite(used_fitness)]
+      if (length(finite_fitness) == 0) finite_fitness <- 0
+      further_args$ylim <- range(finite_fitness)
     }
     
     if (auto_col) {

@@ -12360,11 +12360,9 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
         variants_vars_to_test(0) = base_mean;
         
-        if (base_mean < 0. && flipped_trait_status == 1) {
-          variants_vars_to_test(1) = base_mean + (base_mean - (base_mean * elast_mult));
-        } else {
-          variants_vars_to_test(1) = base_mean * elast_mult;
-        }
+        variants_vars_to_test(1) = AdaptUtils::elast_value(base_mean, elast_mult,
+          (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+            ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
       }
       // Rcout << "ESS_optimizer_pre L" << endl;
       
@@ -12374,8 +12372,8 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
       
       // New stageexpansion
       IntegerVector chosen_int = {0};
-      DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
-      DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+      DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
+      DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
       
       DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
         variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -12439,11 +12437,9 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
         variants_vars_to_test(0) = base_mean;
         
-        if (base_mean < 0. && flipped_trait_status == 1) {
-          variants_vars_to_test(1) = base_mean + (base_mean - (base_mean * elast_mult));
-        } else {
-          variants_vars_to_test(1) = base_mean * elast_mult;
-        }
+        variants_vars_to_test(1) = AdaptUtils::elast_value(base_mean, elast_mult,
+          (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+            ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
       }
       // Rcout << "ESS_optimizer_pre R" << endl;
       
@@ -12453,8 +12449,8 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
       
       // New stageexpansion
       IntegerVector chosen_int = {0};
-      DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
-      DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+      DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
+      DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
       
       DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
         variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -12583,6 +12579,8 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
         double xH = static_cast<double>(core_var_H(0)); // Used to be index 1
         double low_value_bound = static_cast<double>(core_var_L_bound(0));
         double high_value_bound = static_cast<double>(core_var_H_bound(0)); // Used to be index 1
+        // Bounds were ordered by fitness, but must be ordered by trait value
+        if (low_value_bound > high_value_bound) std::swap(low_value_bound, high_value_bound);
         
         x1 = xL;
         x2 = xH;
@@ -12616,13 +12614,14 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           double alpha = 0.8;
           base_test_value = xC + alpha * (xC - xH);
           
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
-          
-          base_test_value = minimal_test;
-          xR = base_test_value;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }          xR = base_test_value;
           
           // Rcout << "value of xC (used in base_test_value calculation): " << xC << endl;
           // Rcout << "value of xH (used in base_test_value calculation): " << xH << endl;
@@ -12633,12 +12632,16 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           
           double gamma = 2.0;
           base_test_value = xC + gamma * (xR - xC);
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
           
-          base_test_value = minimal_test;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
+          
           xE = base_test_value;
           
           // Rcout << "value of xC (used in base_test_value calculation): " << xC << endl;
@@ -12664,12 +12667,15 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             }
           }
           
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
           
-          base_test_value = minimal_test;
           xC_new = base_test_value;
           
           // Rcout << "value of xC (used in base_test_value calculation): " << xC << endl;
@@ -12691,17 +12697,20 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           
           base_test_value = xL + sigma * (p1 - xL);
           double base_test_value2 = xL + sigma * (p2 - xL);
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
           
-          base_test_value = minimal_test;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
           
           NumericVector maximal_test2 = {base_test_value2, low_value_bound};
-          NumericVector minimal_test2 = {maximal_test2(0), high_value_bound};
+          NumericVector minimal_test2 = {static_cast<double>(max(maximal_test2)), high_value_bound};
           
-          base_test_value2 = minimal_test2(0);
+          base_test_value2 = min(minimal_test2);
           
           // Rcout << "value of xL (used in base_test_value calculation and base_test_value2): " << xL << endl;
           // Rcout << "value of p1 (used in base_test_value calculation and base_test_value2): " << p1 << endl;
@@ -12713,11 +12722,9 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
               ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
           variants_vars_to_test(0) = base_test_value;
           
-          if (base_test_value < 0. && flipped_trait_status == 1) {
-            variants_vars_to_test(1) = base_test_value + (base_test_value - (base_test_value * elast_mult));
-          } else {
-            variants_vars_to_test(1) = base_test_value * elast_mult;
-          }
+          variants_vars_to_test(1) = AdaptUtils::elast_value(base_test_value, elast_mult,
+            (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+              ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
           
           givenrate_nta_new = as<arma::vec>(variants_to_test(11));
           offset_nta_new = as<arma::vec>(variants_to_test(12));
@@ -12725,8 +12732,8 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           
           // New stageexpansion
           IntegerVector chosen_int = {0};
-          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
-          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
+          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
           
           DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
             variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -12762,11 +12769,9 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
               ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
           variants_vars_to_test(0) = base_test_value2;
           
-          if (base_test_value2 < 0. && flipped_trait_status == 1) {
-            variants_vars_to_test(1) = base_test_value2 + (base_test_value2 - (base_test_value2 * elast_mult));
-          } else {
-            variants_vars_to_test(1) = base_test_value2 * elast_mult;
-          }
+          variants_vars_to_test(1) = AdaptUtils::elast_value(base_test_value2, elast_mult,
+            (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+              ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
           
           givenrate_nta_new = as<arma::vec>(variants_to_test(11));
           offset_nta_new = as<arma::vec>(variants_to_test(12));
@@ -12774,8 +12779,8 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           
           // New stageexpansion
           chosen_int = {0};
-          variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
-          variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+          variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
+          variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
           
           stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
             variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -12811,11 +12816,9 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
         variants_vars_to_test(0) = base_mean;
         
-        if (base_mean < 0. && flipped_trait_status == 1) {
-          variants_vars_to_test(1) = base_mean + (base_mean - (base_mean * elast_mult));
-        } else {
-          variants_vars_to_test(1) = base_mean * elast_mult;
-        }
+        variants_vars_to_test(1) = AdaptUtils::elast_value(base_mean, elast_mult,
+          (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+            ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
       //}
         // Rcout << "ESS_optimizer_pre AA" << endl;
         
@@ -12831,8 +12834,8 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           
           // New stageexpansion
           IntegerVector chosen_int = {0};
-          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
-          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
+          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
           
           DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
             variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -13009,8 +13012,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
       loop_tracker++;
       // Rcout << "ESS_optimizer_pre AE " << endl;
       
-      if (abs(e995_fitness_1) <= conv_threshold || abs(e995_fitness_2) <= conv_threshold ||
-          abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
+      if (abs(e995_fitness_1) <= abs(e995_fitness_2)) {
         //bool found_optimum {true};
         if (abs(e995_fitness_1) <= conv_threshold || abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
           // Rcout << "Exporting point 1 on convergence" << endl;
@@ -13028,7 +13030,11 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
         NumericVector true_fitness_vec = as<NumericVector>(NeededFitnessRow["fitness"]);
         ESS_out_values["fitness"] = true_fitness_vec;
         
-        found_converged = true;
+        // Two test points with equal fitness only show an optimum if near 0, relative
+        // to the fitness of the original variants on either side
+        double final_fitness = std::min(std::abs(e995_fitness_1), std::abs(e995_fitness_2));
+        double start_fitness = std::min(std::abs(ref_fitness(0)), std::abs(ref_fitness(1)));
+        found_converged = (final_fitness <= std::max(conv_threshold, 0.01 * start_fitness));
         LogicalVector found_converged_vec = {found_converged};
         ESS_out_values["converged"] = found_converged_vec;
         
@@ -13040,7 +13046,19 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
     //IntegerVector next_chosen_one = {0};
     //ESS_out_values = AdaptUtils::df_indices(ESS_test_values, next_chosen_one);
     
-    final_output(i) = ESS_out_values;
+    if (opt_needed) {
+      // No convergence within loop_max rounds, so the best point is given
+      ESS_test_values = (abs(e995_fitness_1) <= abs(e995_fitness_2)) ? clone(point_1) : clone(point_2);
+      NumericVector all_fitness = as<NumericVector>(ESS_test_values["fitness"]);
+      NumericVector best_fitness = {all_fitness(1)};
+      ESS_out_values = AdaptUtils::df_indices(ESS_test_values, IntegerVector::create(0));
+      ESS_out_values["fitness"] = best_fitness;
+      LogicalVector found_converged_vec = {false};
+      ESS_out_values["converged"] = found_converged_vec;
+    }
+    
+    // Original variants that are optima have already been added
+    if (ESS_out_values.length() > 0) final_output(i) = ESS_out_values;
   }
   
   // Rcout << "ESS_optimizer_pre AI" << endl;
@@ -14216,11 +14234,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
               ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
           variants_vars_to_test(0) = base_mean;
           
-          if (base_mean < 0. && flipped_trait_status == 1) {
-            variants_vars_to_test(1) = base_mean + (base_mean - (base_mean * elast_mult));
-          } else {
-            variants_vars_to_test(1) = base_mean * elast_mult;
-          }
+          variants_vars_to_test(1) = AdaptUtils::elast_value(base_mean, elast_mult,
+            (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+              ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
         }
         
         // Rcout << "ESS_optimizer_fb E4" << endl;
@@ -14246,9 +14262,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
         
         // New stageexpansion
         IntegerVector chosen_int = {0};
-        DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
+        DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
         // Rcout << "ESS_optimizer_fb E6" << endl;
-        DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+        DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
         
         DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
           variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -14340,11 +14356,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
               ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
           variants_vars_to_test(0) = base_mean;
           
-          if (base_mean < 0. && flipped_trait_status == 1) {
-            variants_vars_to_test(1) = base_mean + (base_mean - (base_mean * elast_mult));
-          } else {
-            variants_vars_to_test(1) = base_mean * elast_mult;
-          }
+          variants_vars_to_test(1) = AdaptUtils::elast_value(base_mean, elast_mult,
+            (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+              ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
         }
         
         // Rcout << "ESS_optimizer_fb F3" << endl;
@@ -14370,9 +14384,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
         
         // New stageexpansion
         IntegerVector chosen_int = {0};
-        DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
+        DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
         // Rcout << "ESS_optimizer_fb F5" << endl;
-        DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+        DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
         
         DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
           variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -14527,6 +14541,8 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
         double xH = static_cast<double>(core_var_H(0)); // Used to be index 1
         double low_value_bound = static_cast<double>(core_var_L_bound(0));
         double high_value_bound = static_cast<double>(core_var_H_bound(0)); // Used to be index 1
+        // Bounds were ordered by fitness, but must be ordered by trait value
+        if (low_value_bound > high_value_bound) std::swap(low_value_bound, high_value_bound);
         
         x1 = xL;
         x2 = xH;
@@ -14559,12 +14575,14 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           double alpha = 0.8;
           base_test_value = xC + alpha * (xC - xH);
           
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
-          
-          base_test_value = minimal_test;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
           xR = base_test_value;
           
           // Rcout << "value of xC (used in base_test_value calculation): " << xC << endl;
@@ -14576,12 +14594,14 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           
           double gamma = 2.0;
           base_test_value = xC + gamma * (xR - xC);
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
-          
-          base_test_value = minimal_test;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
           xE = base_test_value;
           
           // Rcout << "value of xC (used in base_test_value calculation): " << xC << endl;
@@ -14607,12 +14627,14 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
             }
           }
           
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
-          
-          base_test_value = minimal_test;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
           xC_new = base_test_value;
           
           // Rcout << "value of xC (used in base_test_value calculation): " << xC << endl;
@@ -14634,17 +14656,19 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           
           base_test_value = xL + sigma * (p1 - xL);
           double base_test_value2 = xL + sigma * (p2 - xL);
-          NumericVector maximal_test_vec = {base_test_value, low_value_bound};
-          double maximal_test = max(maximal_test_vec);
-          NumericVector minimal_test_vec = {maximal_test, high_value_bound};
-          double minimal_test = min(minimal_test_vec);
-          
-          base_test_value = minimal_test;
+          // Values outside of the bounds are moved to halfway between the best
+          // point and the bound, because both points would otherwise end up
+          // at the bound, ending the search
+          if (base_test_value <= low_value_bound) {
+            base_test_value = 0.5 * (xC + low_value_bound);
+          } else if (base_test_value >= high_value_bound) {
+            base_test_value = 0.5 * (xC + high_value_bound);
+          }
           
           NumericVector maximal_test2 = {base_test_value2, low_value_bound};
-          NumericVector minimal_test2 = {maximal_test2(0), high_value_bound};
+          NumericVector minimal_test2 = {static_cast<double>(max(maximal_test2)), high_value_bound};
           
-          base_test_value2 = minimal_test2(0);
+          base_test_value2 = min(minimal_test2);
           
           // Rcout << "value of xL (used in base_test_value calculation and base_test_value2): " << xL << endl;
           // Rcout << "value of p1 (used in base_test_value calculation and base_test_value2): " << p1 << endl;
@@ -14658,11 +14682,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
               ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
           variants_vars_to_test(0) = base_test_value;
           
-          if (base_test_value < 0. && flipped_trait_status == 1) {
-            variants_vars_to_test(1) = base_test_value + (base_test_value - (base_test_value * elast_mult));
-          } else {
-            variants_vars_to_test(1) = base_test_value * elast_mult;
-          }
+          variants_vars_to_test(1) = AdaptUtils::elast_value(base_test_value, elast_mult,
+            (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+              ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
           
           // Rcout << "ESS_optimizer_fb K2" << endl;
           
@@ -14688,9 +14710,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           
           // New stageexpansion
           IntegerVector chosen_int = {0};
-          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
+          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
           // Rcout << "ESS_optimizer_fb K4" << endl;
-          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
           
           DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
             variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -14742,11 +14764,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
               ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
           variants_vars_to_test(0) = base_test_value2;
           
-          if (base_test_value2 < 0. && flipped_trait_status == 1) {
-            variants_vars_to_test(1) = base_test_value2 + (base_test_value2 - (base_test_value2 * elast_mult));
-          } else {
-            variants_vars_to_test(1) = base_test_value2 * elast_mult;
-          }
+          variants_vars_to_test(1) = AdaptUtils::elast_value(base_test_value2, elast_mult,
+            (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+              ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
           
           // Rcout << "ESS_optimizer_fb K11" << endl;
           surv_dev_nta_new = as<arma::vec>(variants_to_test(16));
@@ -14770,9 +14790,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           // Rcout << "ESS_optimizer_fb K12" << endl;
           // New stageexpansion
           chosen_int = {0};
-          variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
+          variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
           // Rcout << "ESS_optimizer_fb K13" << endl;
-          variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+          variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
           
           stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
             variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -14825,11 +14845,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
             ESS_var_traits_corresponding_indices(ESS_vta_indices(j))));
         variants_vars_to_test(0) = base_test_value;
         
-        if (base_test_value < 0. && flipped_trait_status == 1) {
-          variants_vars_to_test(1) = base_test_value + (base_test_value - (base_test_value * elast_mult));
-        } else {
-          variants_vars_to_test(1) = base_test_value * elast_mult;
-        }
+        variants_vars_to_test(1) = AdaptUtils::elast_value(base_test_value, elast_mult,
+          (flipped_trait_status == 1), as<NumericVector>(optim_trait_axis(
+            ESS_var_traits_corresponding_indices(ESS_vta_indices(j)))));
         // Rcout << "ESS_optimizer_fb K20" << endl;
         
       //}
@@ -14857,9 +14875,9 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           // Rcout << "ESS_optimizer_fb M" << endl;
           // New stageexpansion
           IntegerVector chosen_int = {0};
-          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, 0);
+          DataFrame variants_to_test_main = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(0));
           // Rcout << "ESS_optimizer_fb N" << endl;
-          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, 1);
+          DataFrame variants_to_test_995 = AdaptUtils::df_indices(variants_to_test, IntegerVector::create(1));
           
           DataFrame stageexpansion_main = AdaptMats::thenewpizzle(stageframe_df,
             variants_to_test_main, firstage_int, finalage_int, ehrlen, style,
@@ -15054,7 +15072,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
       if (abs(e995_fitness_1) <= conv_threshold || abs(e995_fitness_2) <= conv_threshold ||
           abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
         //bool found_optimum {true};
-        if (abs(e995_fitness_1) <= conv_threshold || abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
+        if (abs(e995_fitness_1) <= abs(e995_fitness_2)) {
           // Rcout << "Exporting point 1 on convergence" << endl;
           ESS_test_values = clone(point_1);
         } else {
@@ -15070,7 +15088,11 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
         NumericVector true_fitness_vec = as<NumericVector>(NeededFitnessRow["fitness"]);
         ESS_out_values["fitness"] = true_fitness_vec;
         
-        found_converged = true;
+                // Two test points with equal fitness only show an optimum if near 0, relative
+        // to the fitness of the original variants on either side
+        double final_fitness = std::min(std::abs(e995_fitness_1), std::abs(e995_fitness_2));
+        double start_fitness = std::min(std::abs(ref_fitness(0)), std::abs(ref_fitness(1)));
+        found_converged = (final_fitness <= std::max(conv_threshold, 0.01 * start_fitness));
         LogicalVector found_converged_vec = {found_converged};
         ESS_out_values["converged"] = found_converged_vec;
         
@@ -15082,7 +15104,19 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
     //IntegerVector next_chosen_one = {0};
     //ESS_out_values = AdaptUtils::df_indices(ESS_test_values, next_chosen_one);
     
-    final_output(i) = ESS_out_values;
+    if (opt_needed) {
+      // No convergence within loop_max rounds, so the best point is given
+      ESS_test_values = (abs(e995_fitness_1) <= abs(e995_fitness_2)) ? clone(point_1) : clone(point_2);
+      NumericVector all_fitness = as<NumericVector>(ESS_test_values["fitness"]);
+      NumericVector best_fitness = {all_fitness(1)};
+      ESS_out_values = AdaptUtils::df_indices(ESS_test_values, IntegerVector::create(0));
+      ESS_out_values["fitness"] = best_fitness;
+      LogicalVector found_converged_vec = {false};
+      ESS_out_values["converged"] = found_converged_vec;
+    }
+    
+    // Original variants that are optima have already been added
+    if (ESS_out_values.length() > 0) final_output(i) = ESS_out_values;
   }
   
   // Rcout << "ESS_optimizer_fb Y finished all optimization loops" << endl;
@@ -16878,75 +16912,12 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
           // dev_terms and vrm trait axis processing
           // Rcout << "invfb_project A14          ";
           NumericVector dv_terms (17);
-          arma::uvec var_corresponding_elems;
-          int vce_found {0};
           if (dev_terms_times_int > 0) {
             NumericMatrix used_dv_df = as<NumericMatrix>(dev_terms_list(current_variant_index));
             dev_num_counter(i, m) = AdaptUtils::step_index(j, dev_terms_times_int);
             dv_terms = used_dv_df(_, dev_num_counter(i, m));
             
-            var_corresponding_elems = find(variant_nta == (i + 1));
-            vce_found = static_cast<int>(var_corresponding_elems.n_elem);
-            
-            // Rcout << "invfb_project A15          ";
-            if (vce_found > 0) {
-              // Rcout << "invfb_project A16          ";
-              arma::vec surv_dev_nta_sub = surv_dev_nta.elem(var_corresponding_elems);
-              arma::vec obs_dev_nta_sub = obs_dev_nta.elem(var_corresponding_elems);
-              arma::vec size_dev_nta_sub = size_dev_nta.elem(var_corresponding_elems);
-              arma::vec sizeb_dev_nta_sub = sizeb_dev_nta.elem(var_corresponding_elems);
-              arma::vec sizec_dev_nta_sub = sizec_dev_nta.elem(var_corresponding_elems);
-              arma::vec repst_dev_nta_sub = repst_dev_nta.elem(var_corresponding_elems);
-              arma::vec fec_dev_nta_sub = fec_dev_nta.elem(var_corresponding_elems);
-              arma::vec jsurv_dev_nta_sub = jsurv_dev_nta.elem(var_corresponding_elems);
-              arma::vec jobs_dev_nta_sub = jobs_dev_nta.elem(var_corresponding_elems);
-              arma::vec jsize_dev_nta_sub = jsize_dev_nta.elem(var_corresponding_elems);
-              arma::vec jsizeb_dev_nta_sub = jsizeb_dev_nta.elem(var_corresponding_elems);
-              arma::vec jsizec_dev_nta_sub = jsizec_dev_nta.elem(var_corresponding_elems);
-              arma::vec jrepst_dev_nta_sub = jrepst_dev_nta.elem(var_corresponding_elems);
-              arma::vec jmatst_dev_nta_sub = jmatst_dev_nta.elem(var_corresponding_elems);
-              arma::vec indcova_nta_sub = indcova_nta.elem(var_corresponding_elems);
-              arma::vec indcovb_nta_sub = indcovb_nta.elem(var_corresponding_elems);
-              arma::vec indcovc_nta_sub = indcovc_nta.elem(var_corresponding_elems);
-              
-              // Rcout << "invfb_project A17          ";
-              for (int vce_track = 0; vce_track < vce_found; vce_track++) {
-                if(!NumericVector::is_na(surv_dev_nta_sub(vce_track))) dv_terms(0) =
-                    dv_terms(0) + surv_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(obs_dev_nta_sub(vce_track))) dv_terms(1) =
-                    dv_terms(1) + obs_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(size_dev_nta_sub(vce_track))) dv_terms(2) =
-                    dv_terms(2) + size_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(sizeb_dev_nta_sub(vce_track))) dv_terms(3) =
-                    dv_terms(3) + sizeb_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(sizec_dev_nta_sub(vce_track))) dv_terms(4) =
-                    dv_terms(4) + sizec_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(repst_dev_nta_sub(vce_track))) dv_terms(5) =
-                    dv_terms(5) + repst_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(fec_dev_nta_sub(vce_track))) dv_terms(6) =
-                    dv_terms(6) + fec_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jsurv_dev_nta_sub(vce_track))) dv_terms(7) =
-                    dv_terms(7) + jsurv_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jobs_dev_nta_sub(vce_track))) dv_terms(8) =
-                    dv_terms(8) + jobs_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jsize_dev_nta_sub(vce_track))) dv_terms(9) =
-                    dv_terms(9) + jsize_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jsizeb_dev_nta_sub(vce_track))) dv_terms(10) =
-                    dv_terms(10) + jsizeb_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jsizec_dev_nta_sub(vce_track))) dv_terms(11) =
-                    dv_terms(11) + jsizec_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jrepst_dev_nta_sub(vce_track))) dv_terms(12) =
-                    dv_terms(12) + jrepst_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(jmatst_dev_nta_sub(vce_track))) dv_terms(13) =
-                    dv_terms(13) + jmatst_dev_nta_sub(vce_track);
-                if(!NumericVector::is_na(indcova_nta_sub(vce_track))) dv_terms(14) =
-                    dv_terms(14) + indcova_nta_sub(vce_track);
-                if(!NumericVector::is_na(indcovb_nta_sub(vce_track))) dv_terms(15) =
-                    dv_terms(15) + indcovb_nta_sub(vce_track);
-                if(!NumericVector::is_na(indcovc_nta_sub(vce_track))) dv_terms(16) =
-                    dv_terms(16) + indcovc_nta_sub(vce_track);
-              }
-            }
+            // Trait axis values are added below, via stdbv
           }
           
           // Rcout << "invfb_project A17a            ";
@@ -17667,8 +17638,6 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           // Rcout << "invfb_optim A17        ";
           // dev_terms and vrm trait axis processing
           NumericVector dv_terms (17);
-          arma::uvec var_corresponding_elems;
-          int vce_found {0};
           if (dev_terms_times_int > 0) {
             // Rcout << "invfb_optim A18        ";
             NumericMatrix used_dv_df = clone(as<NumericMatrix>(dev_terms_list(current_variant_index)));
@@ -17676,68 +17645,7 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
             dv_terms = used_dv_df(_, dev_num_counter(i, 0));
           }
           
-          var_corresponding_elems = find(variant_nta == (i + 1));
-          vce_found = static_cast<int>(var_corresponding_elems.n_elem);
-          
-          // Rcout << "invfb_optim A19        ";
-          if (vce_found > 0) {
-            // Rcout << "invfb_optim A20        ";
-            arma::vec surv_dev_nta_sub = surv_dev_nta.elem(var_corresponding_elems);
-            arma::vec obs_dev_nta_sub = obs_dev_nta.elem(var_corresponding_elems);
-            arma::vec size_dev_nta_sub = size_dev_nta.elem(var_corresponding_elems);
-            arma::vec sizeb_dev_nta_sub = sizeb_dev_nta.elem(var_corresponding_elems);
-            arma::vec sizec_dev_nta_sub = sizec_dev_nta.elem(var_corresponding_elems);
-            arma::vec repst_dev_nta_sub = repst_dev_nta.elem(var_corresponding_elems);
-            arma::vec fec_dev_nta_sub = fec_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsurv_dev_nta_sub = jsurv_dev_nta.elem(var_corresponding_elems);
-            arma::vec jobs_dev_nta_sub = jobs_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsize_dev_nta_sub = jsize_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsizeb_dev_nta_sub = jsizeb_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsizec_dev_nta_sub = jsizec_dev_nta.elem(var_corresponding_elems);
-            arma::vec jrepst_dev_nta_sub = jrepst_dev_nta.elem(var_corresponding_elems);
-            arma::vec jmatst_dev_nta_sub = jmatst_dev_nta.elem(var_corresponding_elems);
-            arma::vec indcova_nta_sub = indcova_nta.elem(var_corresponding_elems);
-            arma::vec indcovb_nta_sub = indcovb_nta.elem(var_corresponding_elems);
-            arma::vec indcovc_nta_sub = indcovc_nta.elem(var_corresponding_elems);
-            
-            // Rcout << "invfb_optim A21        ";
-            for (int vce_track = 0; vce_track < vce_found; vce_track++) {
-              if(!NumericVector::is_na(surv_dev_nta_sub(vce_track))) dv_terms(0) =
-                  dv_terms(0) + surv_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(obs_dev_nta_sub(vce_track))) dv_terms(1) =
-                  dv_terms(1) + obs_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(size_dev_nta_sub(vce_track))) dv_terms(2) =
-                  dv_terms(2) + size_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(sizeb_dev_nta_sub(vce_track))) dv_terms(3) =
-                  dv_terms(3) + sizeb_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(sizec_dev_nta_sub(vce_track))) dv_terms(4) =
-                  dv_terms(4) + sizec_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(repst_dev_nta_sub(vce_track))) dv_terms(5) =
-                  dv_terms(5) + repst_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(fec_dev_nta_sub(vce_track))) dv_terms(6) =
-                  dv_terms(6) + fec_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsurv_dev_nta_sub(vce_track))) dv_terms(7) =
-                  dv_terms(7) + jsurv_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jobs_dev_nta_sub(vce_track))) dv_terms(8) =
-                  dv_terms(8) + jobs_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsize_dev_nta_sub(vce_track))) dv_terms(9) =
-                  dv_terms(9) + jsize_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsizeb_dev_nta_sub(vce_track))) dv_terms(10) =
-                  dv_terms(10) + jsizeb_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsizec_dev_nta_sub(vce_track))) dv_terms(11) =
-                  dv_terms(11) + jsizec_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jrepst_dev_nta_sub(vce_track))) dv_terms(12) =
-                  dv_terms(12) + jrepst_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jmatst_dev_nta_sub(vce_track))) dv_terms(13) =
-                  dv_terms(13) + jmatst_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(indcova_nta_sub(vce_track))) dv_terms(14) =
-                  dv_terms(14) + indcova_nta_sub(vce_track);
-              if(!NumericVector::is_na(indcovb_nta_sub(vce_track))) dv_terms(15) =
-                  dv_terms(15) + indcovb_nta_sub(vce_track);
-              if(!NumericVector::is_na(indcovc_nta_sub(vce_track))) dv_terms(16) =
-                  dv_terms(16) + indcovc_nta_sub(vce_track);
-            }
-          }
+          // Trait axis values are added below, via stdbv
           
           // Rcout << "invfb_optim A22        ";
           List stdbv1 = as<List>(stageexpansion_ta_devterms_by_variant(current_variant_index));
@@ -18172,8 +18080,6 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
           // Rcout << "invfb_optim B17        ";
           // dev_terms and vrm trait axis processing
           NumericVector dv_terms (17);
-          arma::uvec var_corresponding_elems;
-          int vce_found {0};
           if (dev_terms_times_int > 0) {
             // Rcout << "invfb_optim B18        ";
             NumericMatrix used_dv_df = clone(as<NumericMatrix>(dev_terms_list(current_variant_index)));
@@ -18181,68 +18087,7 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
             dv_terms = used_dv_df(_, dev_num_counter(i, 0));
           }
           
-          var_corresponding_elems = find(variant_nta == (i + 1));
-          vce_found = static_cast<int>(var_corresponding_elems.n_elem);
-          
-          // Rcout << "invfb_optim B19        ";
-          if (vce_found > 0) {
-            // Rcout << "invfb_optim B20        ";
-            arma::vec surv_dev_nta_sub = surv_dev_nta.elem(var_corresponding_elems);
-            arma::vec obs_dev_nta_sub = obs_dev_nta.elem(var_corresponding_elems);
-            arma::vec size_dev_nta_sub = size_dev_nta.elem(var_corresponding_elems);
-            arma::vec sizeb_dev_nta_sub = sizeb_dev_nta.elem(var_corresponding_elems);
-            arma::vec sizec_dev_nta_sub = sizec_dev_nta.elem(var_corresponding_elems);
-            arma::vec repst_dev_nta_sub = repst_dev_nta.elem(var_corresponding_elems);
-            arma::vec fec_dev_nta_sub = fec_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsurv_dev_nta_sub = jsurv_dev_nta.elem(var_corresponding_elems);
-            arma::vec jobs_dev_nta_sub = jobs_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsize_dev_nta_sub = jsize_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsizeb_dev_nta_sub = jsizeb_dev_nta.elem(var_corresponding_elems);
-            arma::vec jsizec_dev_nta_sub = jsizec_dev_nta.elem(var_corresponding_elems);
-            arma::vec jrepst_dev_nta_sub = jrepst_dev_nta.elem(var_corresponding_elems);
-            arma::vec jmatst_dev_nta_sub = jmatst_dev_nta.elem(var_corresponding_elems);
-            arma::vec indcova_nta_sub = indcova_nta.elem(var_corresponding_elems);
-            arma::vec indcovb_nta_sub = indcovb_nta.elem(var_corresponding_elems);
-            arma::vec indcovc_nta_sub = indcovc_nta.elem(var_corresponding_elems);
-            
-            // Rcout << "invfb_optim B21        ";
-            for (int vce_track = 0; vce_track < vce_found; vce_track++) {
-              if(!NumericVector::is_na(surv_dev_nta_sub(vce_track))) dv_terms(0) =
-                  dv_terms(0) + surv_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(obs_dev_nta_sub(vce_track))) dv_terms(1) =
-                  dv_terms(1) + obs_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(size_dev_nta_sub(vce_track))) dv_terms(2) =
-                  dv_terms(2) + size_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(sizeb_dev_nta_sub(vce_track))) dv_terms(3) =
-                  dv_terms(3) + sizeb_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(sizec_dev_nta_sub(vce_track))) dv_terms(4) =
-                  dv_terms(4) + sizec_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(repst_dev_nta_sub(vce_track))) dv_terms(5) =
-                  dv_terms(5) + repst_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(fec_dev_nta_sub(vce_track))) dv_terms(6) =
-                  dv_terms(6) + fec_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsurv_dev_nta_sub(vce_track))) dv_terms(7) =
-                  dv_terms(7) + jsurv_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jobs_dev_nta_sub(vce_track))) dv_terms(8) =
-                  dv_terms(8) + jobs_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsize_dev_nta_sub(vce_track))) dv_terms(9) =
-                  dv_terms(9) + jsize_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsizeb_dev_nta_sub(vce_track))) dv_terms(10) =
-                  dv_terms(10) + jsizeb_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jsizec_dev_nta_sub(vce_track))) dv_terms(11) =
-                dv_terms(11) + jsizec_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jrepst_dev_nta_sub(vce_track))) dv_terms(12) =
-                  dv_terms(12) + jrepst_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(jmatst_dev_nta_sub(vce_track))) dv_terms(13) =
-                  dv_terms(13) + jmatst_dev_nta_sub(vce_track);
-              if(!NumericVector::is_na(indcova_nta_sub(vce_track))) dv_terms(14) =
-                  dv_terms(14) + indcova_nta_sub(vce_track);
-              if(!NumericVector::is_na(indcovb_nta_sub(vce_track))) dv_terms(15) =
-                  dv_terms(15) + indcovb_nta_sub(vce_track);
-              if(!NumericVector::is_na(indcovc_nta_sub(vce_track))) dv_terms(16) =
-                  dv_terms(16) + indcovc_nta_sub(vce_track);
-            }
-          }
+          // Trait axis values are added below, via stdbv
           
           // Rcout << "invfb_optim B22        ";
           List stdbv2 = as<List>(stageexpansion_ta_devterms_by_variant(current_variant_index));
@@ -19672,7 +19517,12 @@ void invade3_fb_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
 //' \item{fitness}{A data frame giving the resident and invasion fitness
 //' estimated for each variant, per replicate. In typical cases, the user will
 //' be interested in the invasion fitness, which corresponds to the Lyapunov
-//' coefficient of the invader in invasibility analysis.}
+//' coefficient of the invader in invasibility analysis. Fitness is estimated as
+//' the slope of the natural logarithm of population size against time over the
+//' final \code{fitness_times} time steps, and so is the mean exponential growth
+//' rate per time step, equal to the log of lambda in a constant environment.
+//' Variants that are extinct at the end of a projection have a fitness of
+//' \code{-Inf}.}
 //' \item{variants_out}{A two-level list with the top level list having number of
 //' elements equal to the number of variants, and the lower level corresponding
 //' to the number of replicates. Each element of the lower level list is a
@@ -19732,12 +19582,18 @@ void invade3_fb_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
 //' determine golden sections for further evaluation, within which the bounded
 //' Nelder-Mead algorithm is used to determine the optimum value. Note that this
 //' optimization approach typically works properly with only one variable trait.
-//' Also note that if a trait spans both negative and positive values, then
-//' elasticity calculation is altered such that invader values for negative
-//' values are calculated as the sum of the old trait value and the difference
-//' between that value and the value when multiplied by the elasticity value.
-//' This is done to ensure that all elasticity values are consistently lower
-//' than the original values.
+//' Also note that if the values of a trait include or span 0, then invader values
+//' are instead calculated by subtracting \code{1 - elast_mult} times the range of
+//' values of that trait in the trait axis. This is done to ensure that all invader
+//' values are consistently lower than the original values, and that a value of 0
+//' is not mistaken for an optimum because multiplication does not alter it. The
+//' exception is traits \code{givenrate} and \code{multiplier} with a minimum of 0,
+//' which are always multiplied, because they cannot be negative.
+//' 
+//' The estimated ESS is the resident value at which resident and invader have equal
+//' fitness, and so differs from the true optimum by about half of the difference
+//' in trait value between them. Values of \code{elast_mult} closer to 1 reduce this
+//' difference.
 //' 
 //' @examples
 //' \donttest{

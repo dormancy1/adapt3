@@ -2754,7 +2754,12 @@ batch_project3 <- function(used_mpms = NULL, givenrate = NULL, offset = NULL, mu
 #' \item{fitness}{A data frame giving the resident and invasion fitness
 #' estimated for each variant, per replicate. In typical cases, the user will
 #' be interested in the invasion fitness, which corresponds to the Lyapunov
-#' coefficient of the invader in invasibility analysis.}
+#' coefficient of the invader in invasibility analysis. Fitness is estimated as
+#' the slope of the natural logarithm of population size against time over the
+#' final \code{fitness_times} time steps, and so is the mean exponential growth
+#' rate per time step, equal to the log of lambda in a constant environment.
+#' Variants that are extinct at the end of a projection have a fitness of
+#' \code{-Inf}.}
 #' \item{variants_out}{A two-level list with the top level list having number of
 #' elements equal to the number of variants, and the lower level corresponding
 #' to the number of replicates. Each element of the lower level list is a
@@ -2814,12 +2819,18 @@ batch_project3 <- function(used_mpms = NULL, givenrate = NULL, offset = NULL, mu
 #' determine golden sections for further evaluation, within which the bounded
 #' Nelder-Mead algorithm is used to determine the optimum value. Note that this
 #' optimization approach typically works properly with only one variable trait.
-#' Also note that if a trait spans both negative and positive values, then
-#' elasticity calculation is altered such that invader values for negative
-#' values are calculated as the sum of the old trait value and the difference
-#' between that value and the value when multiplied by the elasticity value.
-#' This is done to ensure that all elasticity values are consistently lower
-#' than the original values.
+#' Also note that if the values of a trait include or span 0, then invader values
+#' are instead calculated by subtracting \code{1 - elast_mult} times the range of
+#' values of that trait in the trait axis. This is done to ensure that all invader
+#' values are consistently lower than the original values, and that a value of 0
+#' is not mistaken for an optimum because multiplication does not alter it. The
+#' exception is traits \code{givenrate} and \code{multiplier} with a minimum of 0,
+#' which are always multiplied, because they cannot be negative.
+#' 
+#' The estimated ESS is the resident value at which resident and invader have equal
+#' fitness, and so differs from the true optimum by about half of the difference
+#' in trait value between them. Values of \code{elast_mult} closer to 1 reduce this
+#' difference.
 #' 
 #' @examples
 #' \donttest{

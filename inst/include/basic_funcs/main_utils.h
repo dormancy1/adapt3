@@ -32,20 +32,22 @@ using namespace LefkoUtils;
 // 11. void pop_error2  Standardized Error Messages
 // 12. List df_indices  Subset A Data Frame By Row Index
 // 
-// 13. void Lyapunov_creator  Creates Final Table of Lyapunov Estimates
-// 14. void optim_ta_setup  Create Trait Axis Reassessed for Trait Optimization
-// 15. void density_prep  Format All Density-related Variables Based on Density Inputs
+// 13. double log_growth_rate  Estimate Long-term Exponential Growth Rate from Population Size Series
+// 14. void Lyapunov_creator  Creates Final Table of Lyapunov Estimates
+// 15. double elast_value  Calculate Trait Value of Invader in Elasticity Analysis
+// 16. void optim_ta_setup  Create Trait Axis Reassessed for Trait Optimization
+// 17. void density_prep  Format All Density-related Variables Based on Density Inputs
 // 
-// 16. Nullable<RObject> supplements_replacer  Create New Supplements List With Old Supplements Input and New Data Frame
-// 17. void leslie_stageframe_updater  Update Leslie MPM Info for VRM Input with Stageframe
-// 18. void batch_supplement_alterator  Adjust Supplement Data Frame for Batch Projection
+// 18. Nullable<RObject> supplements_replacer  Create New Supplements List With Old Supplements Input and New Data Frame
+// 19. void leslie_stageframe_updater  Update Leslie MPM Info for VRM Input with Stageframe
+// 20. void batch_supplement_alterator  Adjust Supplement Data Frame for Batch Projection
 // 
-// 19. CharacterVector vrm_indcov_names  Find Names of Categorical Individual Covariate Levels
-// 20. CharacterVector all_groups  Create Vector of All Stage Groups Starting From 0
-// 21. bool vrm_uses_effects  Test Whether Any Coefficient Is Set for Given Main Effects
-// 22. void annucov_warning  Warn If Annual Covariate Coefficients Are Used
-// 23. IntegerVector poppatch_indices  Find Matrices of a Single Population and Patch
-// 24. int step_index  Find Index of Cycled Input Value for a Time Step
+// 21. CharacterVector vrm_indcov_names  Find Names of Categorical Individual Covariate Levels
+// 22. CharacterVector all_groups  Create Vector of All Stage Groups Starting From 0
+// 23. bool vrm_uses_effects  Test Whether Any Coefficient Is Set for Given Main Effects
+// 24. void annucov_warning  Warn If Annual Covariate Coefficients Are Used
+// 25. IntegerVector poppatch_indices  Find Matrices of a Single Population and Patch
+// 26. int step_index  Find Index of Cycled Input Value for a Time Step
 
 
 namespace AdaptUtils {
@@ -2327,6 +2329,38 @@ namespace AdaptUtils {
     return new_df;
   }
   
+  //' Estimate Long-term Exponential Growth Rate from Population Size Series
+  //' 
+  //' @name log_growth_rate
+  //' 
+  //' @param N A column vector of population sizes in consecutive time steps.
+  //' 
+  //' @return The slope of the linear regression of the natural logarithm of
+  //' population size on time. Equals \code{-Inf} if the population is extinct in
+  //' the final time step. Population sizes that are not finite and positive are
+  //' otherwise ignored, with \code{NaN} returned if fewer than two remain.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline double log_growth_rate (const arma::vec& N) {
+    
+    int N_length = static_cast<int>(N.n_elem);
+    if (N_length > 0 && N(N_length - 1) <= 0.) return R_NegInf;
+    
+    arma::uvec usable = find_finite(N);
+    if (usable.n_elem > 0) usable = usable(find(N(usable) > 0.));
+    if (usable.n_elem < 2) return R_NaN;
+    
+    arma::vec log_N = arma::log(N(usable));
+    arma::mat xmat (usable.n_elem, 2, fill::ones);
+    xmat.col(1) = arma::conv_to<arma::vec>::from(usable);
+    
+    arma::vec slopes;
+    fastLm_sl(slopes, log_N, xmat);
+    
+    return slopes(1);
+  }
+  
   //' Creates Final Table of Lyapunov Estimates
   //' 
   //' @name Lyapunov_creator
@@ -2420,21 +2454,13 @@ namespace AdaptUtils {
           int time_length = static_cast<int>(current_N_out.n_cols);
           int start_time = time_length - used_fitness_times;
           
-          arma::vec running_fitness(used_fitness_times, fill::zeros);
-          arma::vec generations(used_fitness_times, fill::zeros);
-          arma::vec intercept_ones(used_fitness_times, fill::ones);
+          arma::vec used_N(used_fitness_times, fill::zeros);
           
           for (int k = 0; k < used_fitness_times; k++) {
-            running_fitness(k) = current_N_out(m, k+start_time);
-            generations(k) = static_cast<double>(k);
+            used_N(k) = current_N_out(m, k+start_time);
           }
           
-          arma::mat xmat = join_rows(intercept_ones, generations);
-          arma::vec Lyap_regr;
-          
-          AdaptUtils::fastLm_sl(Lyap_regr, running_fitness, xmat);
-          
-          double Lyapunov_estimate = Lyap_regr(1);
+          double Lyapunov_estimate = log_growth_rate(used_N);
           if (round && (abs(Lyapunov_estimate) <= threshold)) Lyapunov_estimate = 0.;
           
           Lyap_var(Lyap_counter) = Lyap_var_orig(l);
@@ -2473,6 +2499,34 @@ namespace AdaptUtils {
     output.attr("class") = needed_class;
     
     in_df = output;
+  }
+  
+  //' Calculate Trait Value of Invader in Elasticity Analysis
+  //' 
+  //' @name elast_value
+  //' 
+  //' @param trait_value The trait value of the resident.
+  //' @param elast_multiplier The multiplier, as in argument \code{elast_mult} in
+  //' function \code{invade3()}.
+  //' @param includes_zero A logical value indicating whether the trait axis
+  //' includes or spans 0.
+  //' @param axis_values The values of this trait in the trait axis.
+  //' 
+  //' @return The trait value multiplied by \code{elast_multiplier} or, if the
+  //' trait axis includes 0, the trait value reduced by the same proportion of the
+  //' range of trait values. The latter is needed because multiplication leaves a
+  //' value of 0 unaltered, making it look like an optimum.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline double elast_value(double trait_value, double elast_multiplier,
+    bool includes_zero, const NumericVector& axis_values) {
+    
+    if (!includes_zero) return trait_value * elast_multiplier;
+    
+    NumericVector used_values = na_omit(axis_values);
+    double axis_range = max(used_values) - min(used_values);
+    return trait_value - (1.0 - elast_multiplier) * axis_range;
   }
   
   //' Create Trait Axis Reassessed for Trait Optimization
@@ -2800,7 +2854,7 @@ namespace AdaptUtils {
       givenrate_min = min(givenrate_noNA);
       givenrate_max = max(givenrate_noNA);
       
-      if (givenrate_min < 0. && givenrate_max > 0.) {
+      if (givenrate_min < 0. && givenrate_max > 0.) { // Must not push values of 0 below 0
         givenrate_flipped = true;
         flipped_traits(0) = 1;
       }
@@ -2821,7 +2875,7 @@ namespace AdaptUtils {
       offset_min = min(offset_noNA);
       offset_max = max(offset_noNA);
       
-      if (offset_min < 0. && offset_max > 0.) {
+      if (offset_min <= 0. && offset_max >= 0.) {
         offset_flipped = true;
         flipped_traits(1) = 1;
       }
@@ -2842,7 +2896,7 @@ namespace AdaptUtils {
       multiplier_min = min(multiplier_noNA);
       multiplier_max = max(multiplier_noNA);
       
-      if (multiplier_min < 0. && multiplier_max > 0.) {
+      if (multiplier_min < 0. && multiplier_max > 0.) { // Must not push values of 0 below 0
         multiplier_flipped = true;
         flipped_traits(2) = 1;
       }
@@ -2866,7 +2920,7 @@ namespace AdaptUtils {
       unsigned int surv_dev_min_pos = which_min(surv_dev_noNA);
       unsigned int surv_dev_max_pos = which_max(surv_dev_noNA);
       
-      if (surv_dev_min < 0. && surv_dev_max > 0.) {
+      if (surv_dev_min <= 0. && surv_dev_max >= 0.) {
         surv_dev_flipped = true;
         flipped_traits(3) = 1;
       }
@@ -2884,7 +2938,7 @@ namespace AdaptUtils {
       obs_dev_min = min(obs_dev_noNA);
       obs_dev_max = max(obs_dev_noNA);
       
-      if (obs_dev_min < 0. && obs_dev_max > 0.) {
+      if (obs_dev_min <= 0. && obs_dev_max >= 0.) {
         obs_dev_flipped = true;
         flipped_traits(4) = 1;
       }
@@ -2906,7 +2960,7 @@ namespace AdaptUtils {
       size_dev_min = min(size_dev_noNA);
       size_dev_max = max(size_dev_noNA);
       
-      if (size_dev_min < 0. && size_dev_max > 0.) {
+      if (size_dev_min <= 0. && size_dev_max >= 0.) {
         size_dev_flipped = true;
         flipped_traits(5) = 1;
       }
@@ -2927,7 +2981,7 @@ namespace AdaptUtils {
       sizeb_dev_min = min(sizeb_dev_noNA);
       sizeb_dev_max = max(sizeb_dev_noNA);
       
-      if (sizeb_dev_min < 0. && sizeb_dev_max > 0.) {
+      if (sizeb_dev_min <= 0. && sizeb_dev_max >= 0.) {
         sizeb_dev_flipped = true;
         flipped_traits(6) = 1;
       }
@@ -2948,7 +3002,7 @@ namespace AdaptUtils {
       sizec_dev_min = min(sizec_dev_noNA);
       sizec_dev_max = max(sizec_dev_noNA);
       
-      if (sizec_dev_min < 0. && sizec_dev_max > 0.) {
+      if (sizec_dev_min <= 0. && sizec_dev_max >= 0.) {
         sizec_dev_flipped = true;
         flipped_traits(7) = 1;
       }
@@ -2969,7 +3023,7 @@ namespace AdaptUtils {
       repst_dev_min = min(repst_dev_noNA);
       repst_dev_max = max(repst_dev_noNA);
       
-      if (repst_dev_min < 0. && repst_dev_max > 0.) {
+      if (repst_dev_min <= 0. && repst_dev_max >= 0.) {
         repst_dev_flipped = true;
         flipped_traits(8) = 1;
       }
@@ -2990,7 +3044,7 @@ namespace AdaptUtils {
       fec_dev_min = min(fec_dev_noNA);
       fec_dev_max = max(fec_dev_noNA);
       
-      if (fec_dev_min < 0. && fec_dev_max > 0.) {
+      if (fec_dev_min <= 0. && fec_dev_max >= 0.) {
         fec_dev_flipped = true;
         flipped_traits(9) = 1;
       }
@@ -3011,7 +3065,7 @@ namespace AdaptUtils {
       jsurv_dev_min = min(jsurv_dev_noNA);
       jsurv_dev_max = max(jsurv_dev_noNA);
       
-      if (jsurv_dev_min < 0. && jsurv_dev_max > 0.) {
+      if (jsurv_dev_min <= 0. && jsurv_dev_max >= 0.) {
         jsurv_dev_flipped = true;
         flipped_traits(10) = 1;
       }
@@ -3032,7 +3086,7 @@ namespace AdaptUtils {
       jobs_dev_min = min(jobs_dev_noNA);
       jobs_dev_max = max(jobs_dev_noNA);
       
-      if (jobs_dev_min < 0. && jobs_dev_max > 0.) {
+      if (jobs_dev_min <= 0. && jobs_dev_max >= 0.) {
         jobs_dev_flipped = true;
         flipped_traits(11) = 1;
       }
@@ -3053,7 +3107,7 @@ namespace AdaptUtils {
       jsize_dev_min = min(jsize_dev_noNA);
       jsize_dev_max = max(jsize_dev_noNA);
       
-      if (jsize_dev_min < 0. && jsize_dev_max > 0.) {
+      if (jsize_dev_min <= 0. && jsize_dev_max >= 0.) {
         jsize_dev_flipped = true;
         flipped_traits(12) = 1;
       }
@@ -3074,7 +3128,7 @@ namespace AdaptUtils {
       jsizeb_dev_min = min(jsizeb_dev_noNA);
       jsizeb_dev_max = max(jsizeb_dev_noNA);
       
-      if (jsizeb_dev_min < 0. && jsizeb_dev_max > 0.) {
+      if (jsizeb_dev_min <= 0. && jsizeb_dev_max >= 0.) {
         jsizeb_dev_flipped = true;
         flipped_traits(13) = 1;
       }
@@ -3095,7 +3149,7 @@ namespace AdaptUtils {
       jsizec_dev_min = min(jsizec_dev_noNA);
       jsizec_dev_max = max(jsizec_dev_noNA);
       
-      if (jsizec_dev_min < 0. && jsizec_dev_max > 0.) {
+      if (jsizec_dev_min <= 0. && jsizec_dev_max >= 0.) {
         jsizec_dev_flipped = true;
         flipped_traits(14) = 1;
       }
@@ -3116,7 +3170,7 @@ namespace AdaptUtils {
       jrepst_dev_min = min(jrepst_dev_noNA);
       jrepst_dev_max = max(jrepst_dev_noNA);
       
-      if (jrepst_dev_min < 0. && jrepst_dev_max > 0.) {
+      if (jrepst_dev_min <= 0. && jrepst_dev_max >= 0.) {
         jrepst_dev_flipped = true;
         flipped_traits(15) = 1;
       }
@@ -3137,7 +3191,7 @@ namespace AdaptUtils {
       jmatst_dev_min = min(jmatst_dev_noNA);
       jmatst_dev_max = max(jmatst_dev_noNA);
       
-      if (jmatst_dev_min < 0. && jmatst_dev_max > 0.) {
+      if (jmatst_dev_min <= 0. && jmatst_dev_max >= 0.) {
         jmatst_dev_flipped = true;
         flipped_traits(16) = 1;
       }
@@ -3158,7 +3212,7 @@ namespace AdaptUtils {
       indcova_min = min(indcova_noNA);
       indcova_max = max(indcova_noNA);
       
-      if (indcova_min < 0. && indcova_max > 0.) {
+      if (indcova_min <= 0. && indcova_max >= 0.) {
         indcova_flipped = true;
         flipped_traits(17) = 1;
       }
@@ -3179,7 +3233,7 @@ namespace AdaptUtils {
       indcovb_min = min(indcovb_noNA);
       indcovb_max = max(indcovb_noNA);
       
-      if (indcovb_min < 0. && indcovb_max > 0.) {
+      if (indcovb_min <= 0. && indcovb_max >= 0.) {
         indcovb_flipped = true;
         flipped_traits(18) = 1;
       }
@@ -3200,7 +3254,7 @@ namespace AdaptUtils {
       indcovc_min = min(indcovc_noNA);
       indcovc_max = max(indcovc_noNA);
       
-      if (indcovc_min < 0. && indcovc_max > 0.) {
+      if (indcovc_min <= 0. && indcovc_max >= 0.) {
         indcovc_flipped = true;
         flipped_traits(19) = 1;
       }
@@ -3529,283 +3583,123 @@ namespace AdaptUtils {
     int og995_length = static_cast<int>(optim_givenrate_995.length());
     
     if (ESS_variable_traits(0) > 0) {
-      if (!givenrate_flipped) {
-        optim_givenrate_995 = optim_givenrate_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_givenrate_995(i) < 0.) {
-            double opt_difference = optim_givenrate_995(i) - (optim_givenrate_995(i) * elast_multiplier);
-            optim_givenrate_995(i) = optim_givenrate_995(i) + opt_difference;
-          } else {
-            optim_givenrate_995(i) = optim_givenrate_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_givenrate_995(i) = elast_value(optim_givenrate(i), elast_multiplier, givenrate_flipped,
+          optim_givenrate);
       }
     }
     if (ESS_variable_traits(1) > 0) {
-      if (!offset_flipped) {
-        optim_offset_995 = optim_offset_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_offset_995(i) < 0.) {
-            double opt_difference = optim_offset_995(i) - (optim_offset_995(i) * elast_multiplier);
-            optim_offset_995(i) = optim_offset_995(i) + opt_difference;
-          } else {
-            optim_offset_995(i) = optim_offset_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_offset_995(i) = elast_value(optim_offset(i), elast_multiplier, offset_flipped,
+          optim_offset);
       }
     }
     if (ESS_variable_traits(2) > 0) {
-      if (!multiplier_flipped) {
-        optim_multiplier_995 = optim_multiplier_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_multiplier_995(i) < 0.) {
-            double opt_difference = optim_multiplier_995(i) - (optim_multiplier_995(i) * elast_multiplier);
-            optim_multiplier_995(i) = optim_multiplier_995(i) + opt_difference;
-          } else {
-            optim_multiplier_995(i) = optim_multiplier_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_multiplier_995(i) = elast_value(optim_multiplier(i), elast_multiplier, multiplier_flipped,
+          optim_multiplier);
       }
     }
     if (ESS_variable_traits(3) > 0) {
-      if (!surv_dev_flipped) {
-        optim_surv_dev_995 = optim_surv_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_surv_dev_995(i) < 0.) {
-            double opt_difference = optim_surv_dev_995(i) - (optim_surv_dev_995(i) * elast_multiplier);
-            optim_surv_dev_995(i) = optim_surv_dev_995(i) + opt_difference;
-          } else {
-            optim_surv_dev_995(i) = optim_surv_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_surv_dev_995(i) = elast_value(optim_surv_dev(i), elast_multiplier, surv_dev_flipped,
+          optim_surv_dev);
       }
     }
     if (ESS_variable_traits(4) > 0) {
-      if (!obs_dev_flipped) {
-        optim_obs_dev_995 = optim_obs_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_obs_dev_995(i) < 0.) {
-            double opt_difference = optim_obs_dev_995(i) - (optim_obs_dev_995(i) * elast_multiplier);
-            optim_obs_dev_995(i) = optim_obs_dev_995(i) + opt_difference;
-          } else {
-            optim_obs_dev_995(i) = optim_obs_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_obs_dev_995(i) = elast_value(optim_obs_dev(i), elast_multiplier, obs_dev_flipped,
+          optim_obs_dev);
       }
     }
     if (ESS_variable_traits(5) > 0) {
-      if (!size_dev_flipped) {
-        optim_size_dev_995 = optim_size_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_size_dev_995(i) < 0.) {
-            double opt_difference = optim_size_dev_995(i) - (optim_size_dev_995(i) * elast_multiplier);
-            optim_size_dev_995(i) = optim_size_dev_995(i) + opt_difference;
-          } else {
-            optim_size_dev_995(i) = optim_size_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_size_dev_995(i) = elast_value(optim_size_dev(i), elast_multiplier, size_dev_flipped,
+          optim_size_dev);
       }
     }
     if (ESS_variable_traits(6) > 0) {
-      if (!sizeb_dev_flipped) {
-        optim_sizeb_dev_995 = optim_sizeb_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_sizeb_dev_995(i) < 0.) {
-            double opt_difference = optim_sizeb_dev_995(i) - (optim_sizeb_dev_995(i) * elast_multiplier);
-            optim_sizeb_dev_995(i) = optim_sizeb_dev_995(i) + opt_difference;
-          } else {
-            optim_sizeb_dev_995(i) = optim_sizeb_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_sizeb_dev_995(i) = elast_value(optim_sizeb_dev(i), elast_multiplier, sizeb_dev_flipped,
+          optim_sizeb_dev);
       }
     }
     if (ESS_variable_traits(7) > 0) {
-      if (!sizec_dev_flipped) {
-        optim_sizec_dev_995 = optim_sizec_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_sizec_dev_995(i) < 0.) {
-            double opt_difference = optim_sizec_dev_995(i) - (optim_sizec_dev_995(i) * elast_multiplier);
-            optim_sizec_dev_995(i) = optim_sizec_dev_995(i) + opt_difference;
-          } else {
-            optim_sizec_dev_995(i) = optim_sizec_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_sizec_dev_995(i) = elast_value(optim_sizec_dev(i), elast_multiplier, sizec_dev_flipped,
+          optim_sizec_dev);
       }
     }
     if (ESS_variable_traits(8) > 0) {
-      if (!repst_dev_flipped) {
-        optim_repst_dev_995 = optim_repst_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_repst_dev_995(i) < 0.) {
-            double opt_difference = optim_repst_dev_995(i) - (optim_repst_dev_995(i) * elast_multiplier);
-            optim_repst_dev_995(i) = optim_repst_dev_995(i) + opt_difference;
-          } else {
-            optim_repst_dev_995(i) = optim_repst_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_repst_dev_995(i) = elast_value(optim_repst_dev(i), elast_multiplier, repst_dev_flipped,
+          optim_repst_dev);
       }
     }
     if (ESS_variable_traits(9) > 0) {
-      if (!fec_dev_flipped) {
-        optim_fec_dev_995 = optim_fec_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_fec_dev_995(i) < 0.) {
-            double opt_difference = optim_fec_dev_995(i) - (optim_fec_dev_995(i) * elast_multiplier);
-            optim_fec_dev_995(i) = optim_fec_dev_995(i) + opt_difference;
-          } else {
-            optim_fec_dev_995(i) = optim_fec_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_fec_dev_995(i) = elast_value(optim_fec_dev(i), elast_multiplier, fec_dev_flipped,
+          optim_fec_dev);
       }
     }
     if (ESS_variable_traits(10) > 0) {
-      if (!jsurv_dev_flipped) {
-        optim_jsurv_dev_995 = optim_jsurv_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jsurv_dev_995(i) < 0.) {
-            double opt_difference = optim_jsurv_dev_995(i) - (optim_jsurv_dev_995(i) * elast_multiplier);
-            optim_jsurv_dev_995(i) = optim_jsurv_dev_995(i) + opt_difference;
-          } else {
-            optim_jsurv_dev_995(i) = optim_jsurv_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jsurv_dev_995(i) = elast_value(optim_jsurv_dev(i), elast_multiplier, jsurv_dev_flipped,
+          optim_jsurv_dev);
       }
     }
     if (ESS_variable_traits(11) > 0) {
-      if (!jobs_dev_flipped) {
-        optim_jobs_dev_995 = optim_jobs_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jobs_dev_995(i) < 0.) {
-            double opt_difference = optim_jobs_dev_995(i) - (optim_jobs_dev_995(i) * elast_multiplier);
-            optim_jobs_dev_995(i) = optim_jobs_dev_995(i) + opt_difference;
-          } else {
-            optim_jobs_dev_995(i) = optim_jobs_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jobs_dev_995(i) = elast_value(optim_jobs_dev(i), elast_multiplier, jobs_dev_flipped,
+          optim_jobs_dev);
       }
     }
     if (ESS_variable_traits(12) > 0) {
-      if (!jsize_dev_flipped) {
-        optim_jsize_dev_995 = optim_jsize_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jsize_dev_995(i) < 0.) {
-            double opt_difference = optim_jsize_dev_995(i) - (optim_jsize_dev_995(i) * elast_multiplier);
-            optim_jsize_dev_995(i) = optim_jsize_dev_995(i) + opt_difference;
-          } else {
-            optim_jsize_dev_995(i) = optim_jsize_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jsize_dev_995(i) = elast_value(optim_jsize_dev(i), elast_multiplier, jsize_dev_flipped,
+          optim_jsize_dev);
       }
     }
     if (ESS_variable_traits(13) > 0) {
-      if (!jsizeb_dev_flipped) {
-        optim_jsizeb_dev_995 = optim_jsizeb_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jsizeb_dev_995(i) < 0.) {
-            double opt_difference = optim_jsizeb_dev_995(i) - (optim_jsizeb_dev_995(i) * elast_multiplier);
-            optim_jsizeb_dev_995(i) = optim_jsizeb_dev_995(i) + opt_difference;
-          } else {
-            optim_jsizeb_dev_995(i) = optim_jsizeb_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jsizeb_dev_995(i) = elast_value(optim_jsizeb_dev(i), elast_multiplier, jsizeb_dev_flipped,
+          optim_jsizeb_dev);
       }
     }
     if (ESS_variable_traits(14) > 0) {
-      if (!jsizec_dev_flipped) {
-        optim_jsizec_dev_995 = optim_jsizec_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jsizec_dev_995(i) < 0.) {
-            double opt_difference = optim_jsizec_dev_995(i) - (optim_jsizec_dev_995(i) * elast_multiplier);
-            optim_jsizec_dev_995(i) = optim_jsizec_dev_995(i) + opt_difference;
-          } else {
-            optim_jsizec_dev_995(i) = optim_jsizec_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jsizec_dev_995(i) = elast_value(optim_jsizec_dev(i), elast_multiplier, jsizec_dev_flipped,
+          optim_jsizec_dev);
       }
     }
     if (ESS_variable_traits(15) > 0) {
-      if (!jrepst_dev_flipped) {
-        optim_jrepst_dev_995 = optim_jrepst_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jrepst_dev_995(i) < 0.) {
-            double opt_difference = optim_jrepst_dev_995(i) - (optim_jrepst_dev_995(i) * elast_multiplier);
-            optim_jrepst_dev_995(i) = optim_jrepst_dev_995(i) + opt_difference;
-          } else {
-            optim_jrepst_dev_995(i) = optim_jrepst_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jrepst_dev_995(i) = elast_value(optim_jrepst_dev(i), elast_multiplier, jrepst_dev_flipped,
+          optim_jrepst_dev);
       }
     }
     if (ESS_variable_traits(16) > 0) {
-      if (!jmatst_dev_flipped) {
-        optim_jmatst_dev_995 = optim_jmatst_dev_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_jmatst_dev_995(i) < 0.) {
-            double opt_difference = optim_jmatst_dev_995(i) - (optim_jmatst_dev_995(i) * elast_multiplier);
-            optim_jmatst_dev_995(i) = optim_jmatst_dev_995(i) + opt_difference;
-          } else {
-            optim_jmatst_dev_995(i) = optim_jmatst_dev_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_jmatst_dev_995(i) = elast_value(optim_jmatst_dev(i), elast_multiplier, jmatst_dev_flipped,
+          optim_jmatst_dev);
       }
     }
     if (ESS_variable_traits(17) > 0) {
-      if (!indcova_flipped) {
-        optim_indcova_995 = optim_indcova_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_indcova_995(i) < 0.) {
-            double opt_difference = optim_indcova_995(i) - (optim_indcova_995(i) * elast_multiplier);
-            optim_indcova_995(i) = optim_indcova_995(i) + opt_difference;
-          } else {
-            optim_indcova_995(i) = optim_indcova_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_indcova_995(i) = elast_value(optim_indcova(i), elast_multiplier, indcova_flipped,
+          optim_indcova);
       }
     }
     if (ESS_variable_traits(18) > 0) {
-      if (!indcovb_flipped) {
-        optim_indcovb_995 = optim_indcovb_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_indcovb_995(i) < 0.) {
-            double opt_difference = optim_indcovb_995(i) - (optim_indcovb_995(i) * elast_multiplier);
-            optim_indcovb_995(i) = optim_indcovb_995(i) + opt_difference;
-          } else {
-            optim_indcovb_995(i) = optim_indcovb_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_indcovb_995(i) = elast_value(optim_indcovb(i), elast_multiplier, indcovb_flipped,
+          optim_indcovb);
       }
     }
     if (ESS_variable_traits(19) > 0) {
-      if (!indcovc_flipped) {
-        optim_indcovc_995 = optim_indcovc_995 * elast_multiplier;
-      } else {
-        for (int i = 0; i < og995_length; i++) {
-          if (optim_indcovc_995(i) < 0.) {
-            double opt_difference = optim_indcovc_995(i) - (optim_indcovc_995(i) * elast_multiplier);
-            optim_indcovc_995(i) = optim_indcovc_995(i) + opt_difference;
-          } else {
-            optim_indcovc_995(i) = optim_indcovc_995(i) * elast_multiplier;
-          }
-        }
+      for (int i = 0; i < og995_length; i++) {
+        optim_indcovc_995(i) = elast_value(optim_indcovc(i), elast_multiplier, indcovc_flipped,
+          optim_indcovc);
       }
     }
     
