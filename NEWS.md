@@ -17,6 +17,23 @@
 
 ## BUG FIXES
 
+* Fitness is no longer rounded to 0 on ARM-based Linux systems. There, all fitness
+  values between -1 and 1, and the -Inf fitness of extinct variants, were treated
+  as integers and reported as 0 under zap_min = TRUE. The same problem affected
+  comparisons of fitness in searches for ESS values.
+
+* Setting substoch = 2 in functions project3() and invade3() now limits density
+  dependent survival such that total survival from each stage is no more than
+  1.0. Previously, density dependent survival elements were set to 0 whenever
+  that total was exceeded. Fecundity is no longer included in the total.
+
+* Density dependence in fecundity now operates in age-by-stage MPMs in functions
+  project3() and invade3(). Previously, it was applied to offspring of the wrong
+  age, and so generally had no effect.
+
+* Function project3() no longer fails with fb_sparse = TRUE when matrices are
+  developed prior to projection.
+
 * ESS values estimated by function invade3() with trait_optima = TRUE now agree
   with pairwise invasibility plots in function-based analyses. Previously, trait
   values were added twice to vital rate models in elasticity analyses, placing

@@ -3815,6 +3815,7 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       int needed_calls = max(found_calls);
       
       List current_building_mpm (needed_calls);
+      List current_building_F (needed_calls);
       List errcheck_mpmout_vrm_time (needed_calls);
       CharacterVector labels_year2_terms (needed_calls);
       CharacterVector labels_patch_terms (needed_calls);
@@ -3965,7 +3966,7 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
             static_cast<unsigned int>(firstage_vec(i)),
             static_cast<unsigned int>(finalage_vec(i)), true, yearnumber,
             patchnumber, exp_tol, theta_tol, true, err_check, sparse_vec(i),
-            true);
+            (substoch != 2));
             
           // Rcout << "cleanup3 T16a    ";
           
@@ -4003,8 +4004,9 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
         }
         // Rcout << "cleanup3 T18    ";
         
-        arma::mat pulled_matrix = as<arma::mat>(current_mpm(0));
-        current_building_mpm(j) = pulled_matrix;
+        // Matrices may be in either dense or sparse format
+        current_building_mpm(j) = as<RObject>(current_mpm["A"]);
+        current_building_F(j) = AdaptUtils::find_F_mat(current_mpm);
         
         labels_year2_terms(j) = current_year(0);
         labels_patch_terms(j) = current_mainpatches(patchnumber);
@@ -4017,7 +4019,8 @@ Rcpp::List cleanup3(Nullable<RObject> mpms = R_NilValue,
       DataFrame current_labels = DataFrame::create(_["patch"] = labels_patch_terms,
         _["year2"] = labels_year2_terms);
       
-      List trial_mpm = List::create(_["A"] = A_mats, _["labels"] = current_labels);
+      List trial_mpm = List::create(_["A"] = A_mats, _["F"] = current_building_F,
+        _["labels"] = current_labels);
       
       A_list_pre(i) = A_mats;
       
@@ -4639,6 +4642,11 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
           }
           
           List chosen_As = as<List>(A_list(k));
+          RObject used_F_mat = R_NilValue; // Only needed to limit survival
+          if (substoch == 2 && dens_yn_vec(k) != 0 && k < static_cast<int>(mpm_list.length())) {
+            used_F_mat = AdaptUtils::find_F_mat(as<List>(mpm_list(k)),
+              static_cast<int>(current_times_vec(j)));
+          }
           
           if (dens_yn_vec(k) == 0) {
             // Rcout << "project3_pre_core H no density       ";
@@ -4689,7 +4697,8 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
                   false, static_cast<bool>(sparse_vec(k)),
-                  static_cast<bool>(sparse_vec(k)), false, err_check_extreme);
+                  static_cast<bool>(sparse_vec(k)), false, err_check_extreme,
+                  used_F_mat);
                 
                 running_popvec_mpm = new_popvec;
                 if (err_check_extreme) extreme_mpm_reps_times_mpms(k) = new_projmat;
@@ -4725,7 +4734,8 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
                   false, static_cast<bool>(sparse_vec(k)),
-                  static_cast<bool>(sparse_vec(k)), false, err_check_extreme);
+                  static_cast<bool>(sparse_vec(k)), false, err_check_extreme,
+                  used_F_mat);
                 
                 running_popvec_mpm = new_popvec;
                 if (err_check_extreme) extreme_mpm_reps_times_mpms(k) = new_projmat;
@@ -4741,8 +4751,8 @@ void project3_pre_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
                 running_popvec_mpm, chosen_As, 0.0,
                 static_cast<int>(current_times_vec(j)), integeronly, substoch,
                 used_density_input, used_density_index_input, false,
-                static_cast<bool>(sparse_vec(k)),
-                static_cast<bool>(sparse_vec(k)), false, err_check_extreme);
+                static_cast<bool>(sparse_vec(k)), static_cast<bool>(sparse_vec(k)),
+                false, err_check_extreme, used_F_mat);
               
               running_popvec_mpm = new_popvec;
               if (err_check_extreme) extreme_mpm_reps_times_mpms(k) = new_projmat;
@@ -5352,7 +5362,7 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
               static_cast<unsigned int>(firstage_vec(i)),
               static_cast<unsigned int>(finalage_vec(i)), true, yearnumber,
               patchnumber, exp_tol, theta_tol, true, err_check, sparse_vec(i),
-              true);
+              (dens_yn_vec(i) == 0 || substoch != 2));
             
             if (err_check) {
               NumericMatrix mpm_out = as<NumericMatrix>(current_mpm["out"]);
@@ -5433,7 +5443,8 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
                   running_popvec_vrm, current_mpm, delay_N_sum, 0, integeronly,
                   substoch, used_density_input, used_density_index_input, false,
                   static_cast<bool>(sparse_vec(i)),
-                  static_cast<bool>(sparse_vec(i)), false, err_check_extreme);
+                  static_cast<bool>(sparse_vec(i)), false, err_check_extreme,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) extreme_mpm_reps_times_vrms(i) = new_projmat;
@@ -5468,7 +5479,8 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
                   running_popvec_vrm, current_mpm, delay_N_sum, 0, integeronly,
                   substoch, used_density_input, used_density_index_input, false,
                   static_cast<bool>(sparse_vec(i)),
-                  static_cast<bool>(sparse_vec(i)), false, err_check_extreme);
+                  static_cast<bool>(sparse_vec(i)), false, err_check_extreme,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) extreme_mpm_reps_times_vrms(i) = new_projmat;
@@ -5482,7 +5494,8 @@ void project3_fb_core (NumericMatrix& agg_density, List& N_out, List& comm_out,
                 running_popvec_vrm, current_mpm, 0.0, 0, integeronly, substoch,
                 used_density_input, used_density_index_input, false,
                 static_cast<bool>(sparse_vec(i)), static_cast<bool>(sparse_vec(i)),
-                false, err_check_extreme);
+                false, err_check_extreme,
+                  AdaptUtils::find_F_mat(current_mpm));
               
               running_popvec_vrm = new_popvec;
               if (err_check_extreme) extreme_mpm_reps_times_vrms(i) = new_projmat;
@@ -9551,6 +9564,8 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
         StringVector stage3 = as<StringVector>(final_agestages["stage"]);
         StringVector stage2 = as<StringVector>(final_agestages["stage"]);
         IntegerVector age2 = as<IntegerVector>(final_agestages["age"]);
+        IntegerVector di_type = as<IntegerVector>(chosen_density["type"]);
+        int first_age = min(age2);
         int agst_size = stage3.length();
         
         arma::uvec agst_s3(agst_size, fill::zeros);
@@ -9602,6 +9617,13 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
                 agst_a2(k) = 0;
                 agst_a3(k) = 0;
               }
+            }
+          }
+          
+          // Offspring are always in the first age
+          if (di_type(j) == 2) {
+            for (int k = 0; k < agst_size; k++) {
+              agst_a3(k) = (age2(k) == first_age) ? 1 : 0;
             }
           }
           
@@ -9855,6 +9877,8 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
           StringVector stage3 = as<StringVector>(final_agestages["stage"]);
           StringVector stage2 = as<StringVector>(final_agestages["stage"]);
           IntegerVector age2 = as<IntegerVector>(final_agestages["age"]);
+          IntegerVector di_type = as<IntegerVector>(chosen_density["type"]);
+          int first_age = min(age2);
           int agst_size = stage3.length();
           
           arma::uvec agst_s3(agst_size, fill::zeros);
@@ -9906,6 +9930,13 @@ Rcpp::List cleanup3_inv (Nullable<RObject> mpm = R_NilValue,
                   agst_a2(k) = 0;
                   agst_a3(k) = 0;
                 }
+              }
+            }
+            
+            // Offspring are always in the first age
+            if (di_type(j) == 2) {
+              for (int k = 0; k < agst_size; k++) {
+                agst_a3(k) = (age2(k) == first_age) ? 1 : 0;
               }
             }
             
@@ -11938,6 +11969,10 @@ inline void invpre_optim_singlerun (DataFrame& out_df,
         } else {
           // Rcout << "iposr A13          ";
           DataFrame used_density_input = density_df;
+          RObject used_F_mat = R_NilValue; // Only needed to limit survival
+          if (substoch == 2 && F_list.length() > 0) {
+            used_F_mat = as<RObject>(F_list(current_times_vec(j)));
+          }
           DataFrame used_density_index_input = as<DataFrame>(dens_index_df);
           
           IntegerVector ud_delay_vec = as<IntegerVector>(used_density_input["time_delay"]);
@@ -11956,7 +11991,8 @@ inline void invpre_optim_singlerun (DataFrame& out_df,
                 running_popvec_mpm, sge_current, A_list, delay_N_sum,
                 static_cast<int>(current_times_vec(j)), integeronly,
                 substoch, used_density_input, used_density_index_input,
-                false, sparse_bool, sparse_bool, false, false);
+                false, sparse_bool, sparse_bool, false, false,
+                  used_F_mat);
               
               // Rcout << "iposr A18          ";
               running_popvec_mpm = new_popvec;
@@ -11984,7 +12020,8 @@ inline void invpre_optim_singlerun (DataFrame& out_df,
                 running_popvec_mpm, sge_current, A_list, delay_N_sum,
                 static_cast<int>(current_times_vec(j)), integeronly,
                 substoch, used_density_input, used_density_index_input,
-                false, sparse_bool, sparse_bool, false, false);
+                false, sparse_bool, sparse_bool, false, false,
+                  used_F_mat);
               
               // Rcout << "iposr A22          ";
               running_popvec_mpm = new_popvec;
@@ -11999,7 +12036,8 @@ inline void invpre_optim_singlerun (DataFrame& out_df,
               running_popvec_mpm, sge_current, A_list, 0.0,
               static_cast<int>(current_times_vec(j)), integeronly, substoch,
               used_density_input, used_density_index_input, false,
-              sparse_bool, sparse_bool, false, false);
+              sparse_bool, sparse_bool, false, false,
+                  used_F_mat);
             
             // Rcout << "iposr A25          ";
             running_popvec_mpm = new_popvec;
@@ -12274,7 +12312,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
     //DataFrame old_reference_variants = clone(reference_variants); // This should be remarked out
     bool opt_needed {false};
     
-    if (abs(static_cast<double>(inv_fitness(potential_optima_indices(i)))) < conv_threshold) {
+    if (std::abs(static_cast<double>(inv_fitness(potential_optima_indices(i)))) < conv_threshold) {
       // Rcout << "abs of lower bound invader fitness < threshold, so no further optimization needed" << endl;
       IntegerVector chosen_one = {0};
       DataFrame optim_point = AdaptUtils::df_indices(reference_variants, chosen_one);
@@ -12285,7 +12323,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
       
       final_output(i) = optim_point;
       //converged(i) = 1;
-    } else if (abs(static_cast<double>(inv_fitness(potential_optima_indices(i) + 1))) < conv_threshold) {
+    } else if (std::abs(static_cast<double>(inv_fitness(potential_optima_indices(i) + 1))) < conv_threshold) {
       // Rcout << "abs of higher bound invader fitness < threshold, so no further optimization needed" << endl;
       IntegerVector chosen_one = {1};
       DataFrame optim_point = AdaptUtils::df_indices(reference_variants, chosen_one);
@@ -12534,7 +12572,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
         e995_fitness_2 = point2_fitness_values(1); 
         
         // Rcout << "ESS_optimizer_pre W" << endl;
-        if (abs(e995_fitness_1) < abs(e995_fitness_2)) {
+        if (std::abs(e995_fitness_1) < std::abs(e995_fitness_2)) {
           variant_L = clone(point_1);
           variant_H = clone(point_2);
           e995_fitness_L = e995_fitness_1;
@@ -12584,7 +12622,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
         
         x1 = xL;
         x2 = xH;
-        conv_test = abs(x1 - x2);
+        conv_test = std::abs(x1 - x2);
         
         // Rcout << "\nESS_optimizer_pre Y search mode choice" << endl;
         // Rcout << "original low_value_bound: " << low_value_bound << endl;
@@ -12654,15 +12692,15 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           double rho = 0.5;
           
           if (worst_point == 1) {
-            if (abs(xR_fitness) < abs(e995_fitness_1)) {
+            if (std::abs(xR_fitness) < std::abs(e995_fitness_1)) {
               base_test_value = xC + rho * (xR - xC);
-            } else if (abs(xR_fitness) >= abs(e995_fitness_1)) {
+            } else if (std::abs(xR_fitness) >= std::abs(e995_fitness_1)) {
               base_test_value = xC + rho * (xH - xC);
             }
           } else if (worst_point == 2) {
-            if (abs(xR_fitness) < abs(e995_fitness_2)) {
+            if (std::abs(xR_fitness) < std::abs(e995_fitness_2)) {
               base_test_value = xC + rho * (xR - xC);
-            } else if (abs(xR_fitness) >= abs(e995_fitness_2)) {
+            } else if (std::abs(xR_fitness) >= std::abs(e995_fitness_2)) {
               base_test_value = xC + rho * (xH - xC);
             }
           }
@@ -12876,7 +12914,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           // Rcout << "new invader e995_fitness_test: " << e995_fitness_test << endl;
           
           NumericVector ref_fitness_values = as<NumericVector>(reference_variants["fitness"]);
-          NumericVector abs_fitness_values = abs(ref_fitness_values);
+          NumericVector abs_fitness_values = Rcpp::abs(ref_fitness_values);
           
           LogicalVector converged = as<LogicalVector>(ESS_test_values["converged"]);
           // Rcout << "ref_fitness_values: " << ref_fitness_values << endl;
@@ -12889,10 +12927,10 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             // Rcout << "xR_fitness: " << xR_fitness << endl;
             // Rcout << "e995_fitness_L: " << e995_fitness_L << endl;
             // Rcout << "e995_fitness_H: " << e995_fitness_H << endl;
-            if (abs(xR_fitness) < abs(e995_fitness_L)) {
+            if (std::abs(xR_fitness) < std::abs(e995_fitness_L)) {
               // Rcout << "ESS_optimizer_pre AD1 search mode 0, moving to search mode 1" << endl;
               search_mode = 1;
-            } else if (abs(xR_fitness) < abs(e995_fitness_H)) {
+            } else if (std::abs(xR_fitness) < std::abs(e995_fitness_H)) {
               // Rcout << "ESS_optimizer_pre AD2 search mode 0, staying in search mode 0" << endl;
               variant_H = clone(ESS_test_values);
               e995_fitness_H = xR_fitness;
@@ -12917,7 +12955,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             // Rcout << "xR_fitness: " << xR_fitness << endl;
             // Rcout << "e995_fitness_L: " << e995_fitness_L << endl;
             // Rcout << "e995_fitness_H: " << e995_fitness_H << endl;
-            if (abs(xE_fitness) < abs(xR_fitness)) {
+            if (std::abs(xE_fitness) < std::abs(xR_fitness)) {
               // Rcout << "abs(xE_fitness) < abs(xR_fitness)" << endl;
               if (worst_point == 2) {
                 // Rcout << "Replacing point_2 with xE" << endl;
@@ -12956,24 +12994,24 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
             // Rcout << "e995_fitness_H: " << e995_fitness_H << endl;
             
             if (worst_point == 1) {
-              if ((abs(xC_new_fitness) < abs(xR_fitness)) && (abs(xR_fitness) < abs(e995_fitness_1))) {
+              if ((std::abs(xC_new_fitness) < std::abs(xR_fitness)) && (std::abs(xR_fitness) < std::abs(e995_fitness_1))) {
                 // Rcout << "ESS_optimizer_pre AD5 search mode 2, moving to search mode 0" << endl;
                 point_1 = clone(variant_C_new);
                 e995_fitness_1 = xC_new_fitness;
                 search_mode = 0;
-              } else if ((abs(xC_new_fitness) < abs(e995_fitness_1)) && (abs(xR_fitness) >= abs(e995_fitness_1))) {
+              } else if ((std::abs(xC_new_fitness) < std::abs(e995_fitness_1)) && (std::abs(xR_fitness) >= std::abs(e995_fitness_1))) {
                 // Rcout << "ESS_optimizer_pre AD6 search mode 2, moving to search mode 0" << endl;
                 point_1 = clone(variant_C_new);
                 e995_fitness_1 = xC_new_fitness;
                 search_mode = 0;
               } else search_mode = 3;
             } else if (worst_point == 2) {
-              if ((abs(xC_new_fitness) < abs(xR_fitness)) && (abs(xR_fitness) < abs(e995_fitness_2))) {
+              if ((std::abs(xC_new_fitness) < std::abs(xR_fitness)) && (std::abs(xR_fitness) < std::abs(e995_fitness_2))) {
                 // Rcout << "ESS_optimizer_pre AD7 search mode 2, moving to search mode 0" << endl;
                 point_2 = clone(variant_C_new);
                 e995_fitness_2 = xC_new_fitness;
                 search_mode = 0;
-              } else if ((abs(xC_new_fitness) < abs(e995_fitness_2)) && (abs(xR_fitness) >= abs(e995_fitness_2))) {
+              } else if ((std::abs(xC_new_fitness) < std::abs(e995_fitness_2)) && (std::abs(xR_fitness) >= std::abs(e995_fitness_2))) {
                 // Rcout << "ESS_optimizer_pre AD8 search mode 2, moving to search mode 0" << endl;
                 point_2 = clone(variant_C_new);
                 e995_fitness_2 = xC_new_fitness;
@@ -12991,7 +13029,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
           e995_fitness_1 = point1_fitness_values(1); 
           e995_fitness_2 = point2_fitness_values(1); 
           
-          if (abs(e995_fitness_1) < abs(e995_fitness_2)) {
+          if (std::abs(e995_fitness_1) < std::abs(e995_fitness_2)) {
             variant_L = clone(point_1);
             variant_H = clone(point_2);
             e995_fitness_L = e995_fitness_1;
@@ -13012,9 +13050,9 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
       loop_tracker++;
       // Rcout << "ESS_optimizer_pre AE " << endl;
       
-      if (abs(e995_fitness_1) <= abs(e995_fitness_2)) {
+      if (std::abs(e995_fitness_1) <= std::abs(e995_fitness_2)) {
         //bool found_optimum {true};
-        if (abs(e995_fitness_1) <= conv_threshold || abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
+        if (std::abs(e995_fitness_1) <= conv_threshold || std::abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
           // Rcout << "Exporting point 1 on convergence" << endl;
           ESS_test_values = clone(point_1);
         } else {
@@ -13048,7 +13086,7 @@ inline void ESS_optimizer_pre (DataFrame& ESS_Lyapunov,
     
     if (opt_needed) {
       // No convergence within loop_max rounds, so the best point is given
-      ESS_test_values = (abs(e995_fitness_1) <= abs(e995_fitness_2)) ? clone(point_1) : clone(point_2);
+      ESS_test_values = (std::abs(e995_fitness_1) <= std::abs(e995_fitness_2)) ? clone(point_1) : clone(point_2);
       NumericVector all_fitness = as<NumericVector>(ESS_test_values["fitness"]);
       NumericVector best_fitness = {all_fitness(1)};
       ESS_out_values = AdaptUtils::df_indices(ESS_test_values, IntegerVector::create(0));
@@ -13629,7 +13667,7 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
               dvr_style, dvr_alpha, dvr_beta, dens_n, dens_sp, fecmod_vec(0),
               maxsize, maxsizeb, maxsizec, firstage_int, finalage_int, true,
               yearnumber, patchnumber, exp_tol, theta_tol, true, err_check,
-              sparse_bool, A_only);
+              sparse_bool, (A_only && !(dens_yn_bool && substoch == 2)));
             
             if (err_check) errcheck_mpm_times_vtr(m) = current_mpm;
             // Rcout << "ifosr A29        ";
@@ -13722,7 +13760,8 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 if (err_check) errcheck_mpmout_times_vtr(m) = new_projmat;
                 running_popvec_vrm = new_popvec;
@@ -13750,7 +13789,8 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 if (err_check) errcheck_mpmout_times_vtr(m) = new_projmat;
                 running_popvec_vrm = new_popvec;
@@ -13764,7 +13804,8 @@ inline void invfb_optim_singlerun (DataFrame& out_df, arma::vec& surv_dev_nta,
                 running_popvec_vrm, sge_current, current_mpm, 0.0, 0,
                 integeronly, substoch, used_density_input,
                 used_density_index_input, false, sparse_bool, sparse_bool,
-                false, err_check);
+                false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
               
               if (err_check) errcheck_mpmout_times_vtr(m) = new_projmat;
               running_popvec_vrm = new_popvec;
@@ -14132,7 +14173,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
     //DataFrame old_reference_variants = clone(reference_variants);
     bool opt_needed {false};
     
-    if (abs(static_cast<double>(inv_fitness(potential_optima_indices(i)))) < conv_threshold) {
+    if (std::abs(static_cast<double>(inv_fitness(potential_optima_indices(i)))) < conv_threshold) {
       // Rcout << "abs of lower bound invader fitness < threshold, so no further optimization needed" << endl;
       IntegerVector chosen_one = {0};
       DataFrame optim_point = AdaptUtils::df_indices(reference_variants, chosen_one);
@@ -14142,7 +14183,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
       optim_point["converged"] = found_converged_vec;
       
       final_output(i) = optim_point;
-    } else if (abs(static_cast<double>(inv_fitness(potential_optima_indices(i) + 1))) < conv_threshold) {
+    } else if (std::abs(static_cast<double>(inv_fitness(potential_optima_indices(i) + 1))) < conv_threshold) {
       // Rcout << "abs of higher bound invader fitness < threshold, so no further optimization needed" << endl;
       IntegerVector chosen_one = {1};
       DataFrame optim_point = AdaptUtils::df_indices(reference_variants, chosen_one);
@@ -14496,7 +14537,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
         e995_fitness_2 = point2_fitness_values(1); 
         
         // Rcout << "ESS_optimizer_fb J" << endl;
-        if (abs(e995_fitness_1) < abs(e995_fitness_2)) {
+        if (std::abs(e995_fitness_1) < std::abs(e995_fitness_2)) {
           variant_L = clone(point_1);
           variant_H = clone(point_2);
           e995_fitness_L = e995_fitness_1;
@@ -14546,7 +14587,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
         
         x1 = xL;
         x2 = xH;
-        conv_test = abs(x1 - x2);
+        conv_test = std::abs(x1 - x2);
         
         // Rcout << "\nESS_optimizer_fb K search mode choice" << endl;
         // Rcout << "original low_value_bound: " << low_value_bound << endl;
@@ -14614,15 +14655,15 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           double rho = 0.5;
           
           if (worst_point == 1) {
-            if (abs(xR_fitness) < abs(e995_fitness_1)) {
+            if (std::abs(xR_fitness) < std::abs(e995_fitness_1)) {
               base_test_value = xC + rho * (xR - xC);
-            } else if (abs(xR_fitness) >= abs(e995_fitness_1)) {
+            } else if (std::abs(xR_fitness) >= std::abs(e995_fitness_1)) {
               base_test_value = xC + rho * (xH - xC);
             }
           } else if (worst_point == 2) {
-            if (abs(xR_fitness) < abs(e995_fitness_2)) {
+            if (std::abs(xR_fitness) < std::abs(e995_fitness_2)) {
               base_test_value = xC + rho * (xR - xC);
-            } else if (abs(xR_fitness) >= abs(e995_fitness_2)) {
+            } else if (std::abs(xR_fitness) >= std::abs(e995_fitness_2)) {
               base_test_value = xC + rho * (xH - xC);
             }
           }
@@ -14934,7 +14975,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           // Rcout << "new invader e995_fitness_test: " << e995_fitness_test << endl;
           
           NumericVector ref_fitness_values = as<NumericVector>(reference_variants["fitness"]);
-          NumericVector abs_fitness_values = abs(ref_fitness_values);
+          NumericVector abs_fitness_values = Rcpp::abs(ref_fitness_values);
           
           LogicalVector converged = as<LogicalVector>(ESS_test_values["converged"]);
           // Rcout << "ref_fitness_values: " << ref_fitness_values << endl;
@@ -14947,10 +14988,10 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
             // Rcout << "xR_fitness: " << xR_fitness << endl;
             // Rcout << "e995_fitness_L: " << e995_fitness_L << endl;
             // Rcout << "e995_fitness_H: " << e995_fitness_H << endl;
-            if (abs(xR_fitness) < abs(e995_fitness_L)) {
+            if (std::abs(xR_fitness) < std::abs(e995_fitness_L)) {
               // Rcout << "ESS_optimizer_fb T1 search mode 0, moving to search mode 1" << endl;
               search_mode = 1;
-            } else if (abs(xR_fitness) < abs(e995_fitness_H)) {
+            } else if (std::abs(xR_fitness) < std::abs(e995_fitness_H)) {
               // Rcout << "ESS_optimizer_fb T2 search mode 0, staying in search mode 0" << endl;
               variant_H = clone(ESS_test_values);
               e995_fitness_H = xR_fitness;
@@ -14975,7 +15016,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
             // Rcout << "xR_fitness: " << xR_fitness << endl;
             // Rcout << "e995_fitness_L: " << e995_fitness_L << endl;
             // Rcout << "e995_fitness_H: " << e995_fitness_H << endl;
-            if (abs(xE_fitness) < abs(xR_fitness)) {
+            if (std::abs(xE_fitness) < std::abs(xR_fitness)) {
               // Rcout << "abs(xE_fitness) < abs(xR_fitness)" << endl;
               if (worst_point == 2) {
                 // Rcout << "Replacing point_2 with xE" << endl;
@@ -15014,24 +15055,24 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
             // Rcout << "e995_fitness_H: " << e995_fitness_H << endl;
             
             if (worst_point == 1) {
-              if ((abs(xC_new_fitness) < abs(xR_fitness)) && (abs(xR_fitness) < abs(e995_fitness_1))) {
+              if ((std::abs(xC_new_fitness) < std::abs(xR_fitness)) && (std::abs(xR_fitness) < std::abs(e995_fitness_1))) {
                 // Rcout << "ESS_optimizer_fb T5 search mode 2, moving to search mode 0" << endl;
                 point_1 = clone(variant_C_new);
                 e995_fitness_1 = xC_new_fitness;
                 search_mode = 0;
-              } else if ((abs(xC_new_fitness) < abs(e995_fitness_1)) && (abs(xR_fitness) >= abs(e995_fitness_1))) {
+              } else if ((std::abs(xC_new_fitness) < std::abs(e995_fitness_1)) && (std::abs(xR_fitness) >= std::abs(e995_fitness_1))) {
                 // Rcout << "ESS_optimizer_fb T6 search mode 2, moving to search mode 0" << endl;
                 point_1 = clone(variant_C_new);
                 e995_fitness_1 = xC_new_fitness;
                 search_mode = 0;
               } else search_mode = 3;
             } else if (worst_point == 2) {
-              if ((abs(xC_new_fitness) < abs(xR_fitness)) && (abs(xR_fitness) < abs(e995_fitness_2))) {
+              if ((std::abs(xC_new_fitness) < std::abs(xR_fitness)) && (std::abs(xR_fitness) < std::abs(e995_fitness_2))) {
                 // Rcout << "ESS_optimizer_fb T7 search mode 2, moving to search mode 0" << endl;
                 point_2 = clone(variant_C_new);
                 e995_fitness_2 = xC_new_fitness;
                 search_mode = 0;
-              } else if ((abs(xC_new_fitness) < abs(e995_fitness_2)) && (abs(xR_fitness) >= abs(e995_fitness_2))) {
+              } else if ((std::abs(xC_new_fitness) < std::abs(e995_fitness_2)) && (std::abs(xR_fitness) >= std::abs(e995_fitness_2))) {
                 // Rcout << "ESS_optimizer_fb T8 search mode 2, moving to search mode 0" << endl;
                 point_2 = clone(variant_C_new);
                 e995_fitness_2 = xC_new_fitness;
@@ -15049,7 +15090,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
           e995_fitness_1 = point1_fitness_values(1); 
           e995_fitness_2 = point2_fitness_values(1); 
           
-          if (abs(e995_fitness_1) < abs(e995_fitness_2)) {
+          if (std::abs(e995_fitness_1) < std::abs(e995_fitness_2)) {
             variant_L = clone(point_1);
             variant_H = clone(point_2);
             e995_fitness_L = e995_fitness_1;
@@ -15069,10 +15110,10 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
       loop_tracker++;
       // Rcout << "ESS_optimizer_fb W" << endl;
       
-      if (abs(e995_fitness_1) <= conv_threshold || abs(e995_fitness_2) <= conv_threshold ||
-          abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
+      if (std::abs(e995_fitness_1) <= conv_threshold || std::abs(e995_fitness_2) <= conv_threshold ||
+          std::abs(e995_fitness_1 - e995_fitness_2) <= conv_threshold) {
         //bool found_optimum {true};
-        if (abs(e995_fitness_1) <= abs(e995_fitness_2)) {
+        if (std::abs(e995_fitness_1) <= std::abs(e995_fitness_2)) {
           // Rcout << "Exporting point 1 on convergence" << endl;
           ESS_test_values = clone(point_1);
         } else {
@@ -15106,7 +15147,7 @@ inline void ESS_optimizer_fb (DataFrame& ESS_Lyapunov, DataFrame& ESS_trait_axis
     
     if (opt_needed) {
       // No convergence within loop_max rounds, so the best point is given
-      ESS_test_values = (abs(e995_fitness_1) <= abs(e995_fitness_2)) ? clone(point_1) : clone(point_2);
+      ESS_test_values = (std::abs(e995_fitness_1) <= std::abs(e995_fitness_2)) ? clone(point_1) : clone(point_2);
       NumericVector all_fitness = as<NumericVector>(ESS_test_values["fitness"]);
       NumericVector best_fitness = {all_fitness(1)};
       ESS_out_values = AdaptUtils::df_indices(ESS_test_values, IntegerVector::create(0));
@@ -15345,6 +15386,10 @@ inline void invpre_project (const arma::mat var_run_mat, List& N_out_pre,
             }
           } else {
             DataFrame used_density_input = density_df;
+            RObject used_F_mat = R_NilValue; // Only needed to limit survival
+            if (substoch == 2 && F_list.length() > 0) {
+              used_F_mat = as<RObject>(F_list(current_times_vec(j)));
+            }
             DataFrame used_density_index_input = as<DataFrame>(dens_index_df);
             
             IntegerVector ud_delay_vec = as<IntegerVector>(used_density_input["time_delay"]);
@@ -15364,7 +15409,8 @@ inline void invpre_project (const arma::mat var_run_mat, List& N_out_pre,
                   running_popvec_mpm, sge_current, A_list, delay_N_sum,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
-                  false, sparse_bool, sparse_bool, false, err_check);
+                  false, sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
                 
                 running_popvec_mpm = new_popvec;
                 if (err_check_extreme) { // Could remove later
@@ -15402,7 +15448,8 @@ inline void invpre_project (const arma::mat var_run_mat, List& N_out_pre,
                   running_popvec_mpm, sge_current, A_list, delay_N_sum,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
-                  false, sparse_bool, sparse_bool, false, err_check);
+                  false, sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
                 
                 running_popvec_mpm = new_popvec;
                 if (err_check_extreme) { // Could remove later
@@ -15424,7 +15471,8 @@ inline void invpre_project (const arma::mat var_run_mat, List& N_out_pre,
                 running_popvec_mpm, sge_current, A_list, 0.0,
                 static_cast<int>(current_times_vec(j)), integeronly, substoch,
                 used_density_input, used_density_index_input, false,
-                sparse_bool, sparse_bool, false, err_check);
+                sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
               
               running_popvec_mpm = new_popvec;
               if (err_check_extreme) { // Could remove later
@@ -15660,6 +15708,10 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
           } else {
             // Rcout << "invpre_optim A13          ";
             DataFrame used_density_input = density_df;
+            RObject used_F_mat = R_NilValue; // Only needed to limit survival
+            if (substoch == 2 && F_list.length() > 0) {
+              used_F_mat = as<RObject>(F_list(current_times_vec(j)));
+            }
             DataFrame used_density_index_input = as<DataFrame>(dens_index_df);
             
             IntegerVector ud_delay_vec = as<IntegerVector>(used_density_input["time_delay"]);
@@ -15683,7 +15735,8 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
                   running_popvec_mpm, sge_current, A_list, delay_N_sum,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
-                  false, sparse_bool, sparse_bool, false, err_check);
+                  false, sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
                 
                 // Rcout << "invpre_optim A18          ";
                 running_popvec_mpm = new_popvec;
@@ -15725,7 +15778,8 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
                   running_popvec_mpm, sge_current, A_list, delay_N_sum,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
-                  false, sparse_bool, sparse_bool, false, err_check);
+                  false, sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
                 
                 // Rcout << "invpre_optim A22          ";
                 running_popvec_mpm = new_popvec;
@@ -15748,7 +15802,8 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
                 running_popvec_mpm, sge_current, A_list, 0.0,
                 static_cast<int>(current_times_vec(j)), integeronly, substoch,
                 used_density_input, used_density_index_input, false,
-                sparse_bool, sparse_bool, false, err_check);
+                sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
               
               // Rcout << "invpre_optim A25          ";
               running_popvec_mpm = new_popvec;
@@ -15843,6 +15898,10 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
           } else {
             // Rcout << "invpre_optim A39          ";
             DataFrame used_density_input = density_df;
+            RObject used_F_mat = R_NilValue; // Only needed to limit survival
+            if (substoch == 2 && F_list.length() > 0) {
+              used_F_mat = as<RObject>(F_list(current_times_vec(j)));
+            }
             DataFrame used_density_index_input = as<DataFrame>(dens_index_df);
             
             IntegerVector ud_delay_vec = as<IntegerVector>(used_density_input["time_delay"]);
@@ -15864,7 +15923,8 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
                   running_popvec_mpm, sge_current, A_list, delay_N_sum,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
-                  false, sparse_bool, sparse_bool, false, err_check);
+                  false, sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
                 
                 // Rcout << "invpre_optim A42          ";
                 running_popvec_mpm = new_popvec;
@@ -15906,7 +15966,8 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
                   running_popvec_mpm, sge_current, A_list, delay_N_sum,
                   static_cast<int>(current_times_vec(j)), integeronly,
                   substoch, used_density_input, used_density_index_input,
-                  false, sparse_bool, sparse_bool, false, err_check);
+                  false, sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
                 
                 running_popvec_mpm = new_popvec;
                 if (err_check_extreme) { // Could remove later
@@ -15928,7 +15989,8 @@ inline void invpre_optim (List& N_out_pre, List& comm_out_pre,
                 running_popvec_mpm, sge_current, A_list, 0.0,
                 static_cast<int>(current_times_vec(j)), integeronly, substoch,
                 used_density_input, used_density_index_input, false,
-                sparse_bool, sparse_bool, false, err_check);
+                sparse_bool, sparse_bool, false, err_check,
+                  used_F_mat);
               
               // Rcout << "invpre_optim A49          ";
               running_popvec_mpm = new_popvec;
@@ -16171,7 +16233,7 @@ void invade3_pre_core (DataFrame& Lyapunov, DataFrame& Lyapunov_optim,
   List U_list;
   List F_list;
   
-  if (!A_only) {
+  if (!A_only || (dens_yn_bool && substoch == 2)) {
     U_list = as<List>(chosen_mpm["U"]);
     F_list = as<List>(chosen_mpm["F"]);
   }
@@ -17022,7 +17084,7 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
               dvr_style, dvr_alpha, dvr_beta, dens_n, dens_sp, fecmod_vec(0),
               maxsize, maxsizeb, maxsizec, firstage_int, finalage_int, true,
               yearnumber, patchnumber, exp_tol, theta_tol, true, err_check,
-              sparse_bool, A_only);
+              sparse_bool, (A_only && !(dens_yn_bool && substoch == 2)));
             
             if (err_check_extreme) {
               NumericMatrix mpm_out = as<NumericMatrix>(current_mpm["out"]);
@@ -17118,7 +17180,8 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) { // Could remove later
@@ -17155,7 +17218,8 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) {
@@ -17175,7 +17239,8 @@ inline void invfb_project (const arma::mat var_run_mat, arma::vec& surv_dev_nta,
                 running_popvec_vrm, sge_current, current_mpm, 0.0, 0,
                 integeronly, substoch, used_density_input,
                 used_density_index_input, false, sparse_bool, sparse_bool,
-                false, err_check);
+                false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
               
               running_popvec_vrm = new_popvec;
               if (err_check_extreme) {
@@ -17755,7 +17820,7 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
               dvr_style, dvr_alpha, dvr_beta, dens_n, dens_sp, fecmod_vec(0),
               maxsize, maxsizeb, maxsizec, firstage_int, finalage_int, true,
               yearnumber, patchnumber, exp_tol, theta_tol, true, err_check,
-              sparse_bool, A_only);
+              sparse_bool, (A_only && !(dens_yn_bool && substoch == 2)));
             
             if (err_check_extreme) {
               NumericMatrix mpm_out = as<NumericMatrix>(current_mpm["out"]);
@@ -17851,7 +17916,8 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) { // Could remove later
@@ -17888,7 +17954,8 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) {
@@ -17908,7 +17975,8 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                 running_popvec_vrm, sge_current, current_mpm, 0.0, 0,
                 integeronly, substoch, used_density_input,
                 used_density_index_input, false, sparse_bool, sparse_bool,
-                false, err_check);
+                false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
               
               running_popvec_vrm = new_popvec;
               if (err_check_extreme) {
@@ -18194,7 +18262,7 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
               dvr_style, dvr_alpha, dvr_beta, dens_n, dens_sp, fecmod_vec(0),
               maxsize, maxsizeb, maxsizec, firstage_int, finalage_int, true,
               yearnumber, patchnumber, exp_tol, theta_tol, true, err_check,
-              sparse_bool, A_only);
+              sparse_bool, (A_only && !(dens_yn_bool && substoch == 2)));
             
             if (err_check_extreme) {
               NumericMatrix mpm_out = as<NumericMatrix>(current_mpm["out"]);
@@ -18288,7 +18356,8 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) { // Could remove later
@@ -18325,7 +18394,8 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                   running_popvec_vrm, sge_current, current_mpm, delay_N_sum,
                   0, integeronly, substoch, used_density_input,
                   used_density_index_input, false, sparse_bool, sparse_bool,
-                  false, err_check);
+                  false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
                 
                 running_popvec_vrm = new_popvec;
                 if (err_check_extreme) {
@@ -18345,7 +18415,8 @@ inline void invfb_optim (arma::vec& surv_dev_nta,
                 running_popvec_vrm, sge_current, current_mpm, 0.0, 0,
                 integeronly, substoch, used_density_input,
                 used_density_index_input, false, sparse_bool, sparse_bool,
-                false, err_check);
+                false, err_check,
+                  AdaptUtils::find_F_mat(current_mpm));
               
               running_popvec_vrm = new_popvec;
               if (err_check_extreme) {
@@ -20040,7 +20111,7 @@ List invade3 (Nullable<RObject> axis = R_NilValue, Nullable<RObject> mpm  = R_Ni
       NumericVector ESS_Lyapunov_current_var = as<NumericVector>(ESS_Lyapunov(i));
       for (int j = 0; j < ESS_Lyap_nrows; j++) { 
         if (!NumericVector::is_na(ESS_Lyapunov_current_var(j))) {
-          if (abs(ESS_Lyapunov_current_var(j)) < threshold) ESS_Lyapunov_current_var(j) = 0.;
+          if (std::abs(ESS_Lyapunov_current_var(j)) < threshold) ESS_Lyapunov_current_var(j) = 0.;
         }
       }
     }
@@ -20049,7 +20120,7 @@ List invade3 (Nullable<RObject> axis = R_NilValue, Nullable<RObject> mpm  = R_Ni
       NumericVector ESS_Lyapunov_current_var = as<NumericVector>(ESS_Lyapunov(i));
       for (int j = 0; j < ESS_Lyap_nrows; j++) { 
         if (!NumericVector::is_na(ESS_Lyapunov_current_var(j))) {
-          if (abs(ESS_Lyapunov_current_var(j)) < threshold) ESS_Lyapunov_current_var(j) = 0.;
+          if (std::abs(ESS_Lyapunov_current_var(j)) < threshold) ESS_Lyapunov_current_var(j) = 0.;
         }
       }
     }

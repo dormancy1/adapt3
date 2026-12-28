@@ -17,10 +17,10 @@ fit_vrm$vrm_frame$obs[1] <- 1
 fit_vrm$vrm_frame$repst[1] <- 0.5
 fit_vrm$vrm_frame$fec[1] <- -1
 
-run_fitness <- function(values, ...) {
+run_fitness <- function(values, vrm = fit_vrm, ...) {
   ta <- quiet(trait_axis(fit_sf, stagebased = TRUE, agebased = FALSE,
     historical = FALSE, surv_dev = values))
-  quiet(invade3(axis = ta, vrm = fit_vrm, format = 3, stageframe = fit_sf,
+  quiet(invade3(axis = ta, vrm = vrm, format = 3, stageframe = fit_sf,
     supplement = fit_supp, years = 2004, ...))
 }
 
@@ -61,4 +61,19 @@ test_that("extinct variants have fitness of -Inf and can be plotted", {
     expect_error(quiet(plot(z, pip = FALSE, elast = TRUE)), NA)
     expect_output(summary(z))
   }
+})
+
+test_that("rounding to zero leaves all but negligible fitness values intact", {
+  slow_vrm <- fit_vrm
+  slow_vrm$vrm_frame$surv[1:2] <- c(2, 0.5)
+  slow_vrm$vrm_frame$fec[1] <- 0.5
+  args <- list(values = c(-0.5, 0, 0.5), vrm = slow_vrm,
+    entry_time = c(0, 5), times = 60, fitness_times = 20, var_per_run = 2)
+  x <- do.call(run_fitness, c(args, zap_min = TRUE))$fitness
+  y <- do.call(run_fitness, c(args, zap_min = FALSE))$fitness
+  
+  # Must include values between -1 and 1, which must not be treated as integers
+  expect_true(any(abs(y$fitness_variant2) < 1 & abs(y$fitness_variant2) > 0.01))
+  expect_equal(x$fitness_variant1, y$fitness_variant1)
+  expect_equal(x$fitness_variant2, y$fitness_variant2)
 })

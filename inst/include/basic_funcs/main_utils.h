@@ -24,30 +24,32 @@ using namespace LefkoUtils;
 // 
 // 5. arma::mat exp_grid_single  Create Expanded Matrix Giving Permutations with Replacement
 // 6. void fastLm_sl  Fast Linear Regression, Slopes Only
-// 7. void proj3dens_ad  Project Forward By One Time Step
-// 8. void proj3dens_inv  Project Forward By One Time Step in Invasion Run
+// 7. arma::vec survival_col_sums  Sum Survival Transitions in Each Column of a Projection Matrix
+// 8. RObject find_F_mat  Extract Fecundity Matrix from an MPM
+// 9. void proj3dens_ad  Project Forward By One Time Step
+// 10. void proj3dens_inv  Project Forward By One Time Step in Invasion Run
 // 
-// 9. void Lyapunov_df_maker  Create Data Frame to Hold Fitness Output from Function invade3()
-// 10. DataFrame ta_reassess  Expand Trait Axis Table Given User Input
-// 11. void pop_error2  Standardized Error Messages
-// 12. List df_indices  Subset A Data Frame By Row Index
+// 11. void Lyapunov_df_maker  Create Data Frame to Hold Fitness Output from Function invade3()
+// 12. DataFrame ta_reassess  Expand Trait Axis Table Given User Input
+// 13. void pop_error2  Standardized Error Messages
+// 14. List df_indices  Subset A Data Frame By Row Index
 // 
-// 13. double log_growth_rate  Estimate Long-term Exponential Growth Rate from Population Size Series
-// 14. void Lyapunov_creator  Creates Final Table of Lyapunov Estimates
-// 15. double elast_value  Calculate Trait Value of Invader in Elasticity Analysis
-// 16. void optim_ta_setup  Create Trait Axis Reassessed for Trait Optimization
-// 17. void density_prep  Format All Density-related Variables Based on Density Inputs
+// 15. double log_growth_rate  Estimate Long-term Exponential Growth Rate from Population Size Series
+// 16. void Lyapunov_creator  Creates Final Table of Lyapunov Estimates
+// 17. double elast_value  Calculate Trait Value of Invader in Elasticity Analysis
+// 18. void optim_ta_setup  Create Trait Axis Reassessed for Trait Optimization
+// 19. void density_prep  Format All Density-related Variables Based on Density Inputs
 // 
-// 18. Nullable<RObject> supplements_replacer  Create New Supplements List With Old Supplements Input and New Data Frame
-// 19. void leslie_stageframe_updater  Update Leslie MPM Info for VRM Input with Stageframe
-// 20. void batch_supplement_alterator  Adjust Supplement Data Frame for Batch Projection
+// 20. Nullable<RObject> supplements_replacer  Create New Supplements List With Old Supplements Input and New Data Frame
+// 21. void leslie_stageframe_updater  Update Leslie MPM Info for VRM Input with Stageframe
+// 22. void batch_supplement_alterator  Adjust Supplement Data Frame for Batch Projection
 // 
-// 21. CharacterVector vrm_indcov_names  Find Names of Categorical Individual Covariate Levels
-// 22. CharacterVector all_groups  Create Vector of All Stage Groups Starting From 0
-// 23. bool vrm_uses_effects  Test Whether Any Coefficient Is Set for Given Main Effects
-// 24. void annucov_warning  Warn If Annual Covariate Coefficients Are Used
-// 25. IntegerVector poppatch_indices  Find Matrices of a Single Population and Patch
-// 26. int step_index  Find Index of Cycled Input Value for a Time Step
+// 23. CharacterVector vrm_indcov_names  Find Names of Categorical Individual Covariate Levels
+// 24. CharacterVector all_groups  Create Vector of All Stage Groups Starting From 0
+// 25. bool vrm_uses_effects  Test Whether Any Coefficient Is Set for Given Main Effects
+// 26. void annucov_warning  Warn If Annual Covariate Coefficients Are Used
+// 27. IntegerVector poppatch_indices  Find Matrices of a Single Population and Patch
+// 28. int step_index  Find Index of Cycled Input Value for a Time Step
 
 
 namespace AdaptUtils {
@@ -469,6 +471,97 @@ namespace AdaptUtils {
     slopes = coef;
   }
   
+  //' Sum Survival Transitions in Each Column of a Projection Matrix
+  //' 
+  //' @name survival_col_sums
+  //' 
+  //' @param A_mat The projection matrix used in the current time step, after any
+  //' alteration due to trait values.
+  //' @param F_mat The associated fecundity matrix, or \code{NULL} if not
+  //' available. If not available, then fecundity is included in the sums.
+  //' @param A_original The projection matrix prior to alteration.
+  //' 
+  //' @return A vector with the sum of positive survival transitions in each
+  //' column. Wherever an element includes fecundity, the proportion due to
+  //' fecundity in the original matrix is excluded.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline arma::vec survival_col_sums(const arma::mat& A_mat,
+    const RObject& F_mat, const RObject& A_original) {
+    
+    arma::vec sums(A_mat.n_cols, fill::zeros);
+    arma::mat used_A;
+    arma::mat used_F;
+    bool F_used = is<NumericMatrix>(F_mat);
+    if (F_used) {
+      used_F = as<arma::mat>(F_mat);
+      used_A = as<arma::mat>(A_original);
+    }
+    
+    for (arma::uword j = 0; j < A_mat.n_cols; j++) {
+      for (arma::uword i = 0; i < A_mat.n_rows; i++) {
+        double element = A_mat(i, j);
+        if (element <= 0.0) continue;
+        if (F_used && used_F(i, j) > 0.0 && used_A(i, j) > 0.0) {
+          element *= (1.0 - used_F(i, j) / used_A(i, j));
+        }
+        sums(j) += element;
+      }
+    }
+    return sums;
+  }
+  
+  inline arma::vec survival_col_sums(const arma::sp_mat& A_mat,
+    const RObject& F_mat, const RObject& A_original) {
+    
+    arma::vec sums(A_mat.n_cols, fill::zeros);
+    for (arma::sp_mat::const_iterator it = A_mat.begin(); it != A_mat.end(); ++it) {
+      if (*it > 0.0) sums(it.col()) += *it;
+    }
+    
+    if (is<S4>(F_mat) || is<NumericMatrix>(F_mat)) {
+      // Dense input matrices may be projected in sparse format
+      const arma::sp_mat used_F = is<S4>(F_mat) ? as<arma::sp_mat>(F_mat) :
+        arma::sp_mat(as<arma::mat>(F_mat));
+      const arma::sp_mat used_A = is<S4>(A_original) ? as<arma::sp_mat>(A_original) :
+        arma::sp_mat(as<arma::mat>(A_original));
+      for (arma::sp_mat::const_iterator it = used_F.begin(); it != used_F.end(); ++it) {
+        double original = used_A.at(it.row(), it.col());
+        double element = A_mat.at(it.row(), it.col());
+        if (*it > 0.0 && original > 0.0 && element > 0.0) {
+          sums(it.col()) -= element * (*it / original);
+        }
+      }
+    }
+    return sums;
+  }
+  
+  //' Extract Fecundity Matrix from an MPM
+  //' 
+  //' @name find_F_mat
+  //' 
+  //' @param mpm A list that may include element \code{F}, which may be either a
+  //' matrix or a list of matrices.
+  //' @param index The index of the matrix, if element \code{F} is a list.
+  //' 
+  //' @return The fecundity matrix, or \code{NULL} if not available.
+  //' 
+  //' @keywords internal
+  //' @noRd
+  inline RObject find_F_mat(const List& mpm, const int index = 0) {
+    
+    if (!mpm.containsElementNamed("F")) return R_NilValue;
+    
+    RObject F_element = as<RObject>(mpm["F"]);
+    if (is<List>(F_element)) {
+      List F_list = as<List>(F_element);
+      if (index >= static_cast<int>(F_list.length())) return R_NilValue;
+      return as<RObject>(F_list(index));
+    }
+    return F_element;
+  }
+  
   //' Project Forward By One Time Step
   //' 
   //' This function projects the community forward by one time step.
@@ -515,6 +608,9 @@ namespace AdaptUtils {
   //' send warnings if estimated values fall outside of the realm of possibility.
   //' @param err_check A Boolean value indicating whether to store projection
   //' matrices themselves in memory.
+  //' @param F_mat The fecundity matrix associated with the A matrix used. If
+  //' provided, then fecundity is excluded when limiting survival under
+  //' \code{substoch = 2}. Defaults to \code{NULL}.
   //' 
   //' @return A one-column matrix in which showing the number of individuals in
   //' each stage across time.
@@ -531,7 +627,7 @@ namespace AdaptUtils {
     bool integeronly, int substoch, const Rcpp::DataFrame& dens_input,
     const Rcpp::List& dens_index, bool sparse_auto, bool sparse,
     bool sparse_input = false, bool allow_warnings = false,
-    bool err_check = false) {
+    bool err_check = false, const RObject F_mat = R_NilValue) {
     
     int sparse_switch {0};
     int time_delay {1};
@@ -573,11 +669,19 @@ namespace AdaptUtils {
     
     double changing_element {0.0};
     
+    // Column sums of survival transitions, used to limit survival if substoch = 2
+    bool cap_survival = (substoch == 2 && any(dyn_type == 1));
+    arma::vec surv_sums;
+    
     bool additive_limit_enforced {false};
     
     if (sparse_switch == 0 && !sparse_input) {
       // Dense matrix projection
       theprophecy = as<arma::mat>(core_list[(the_foreseen)]);
+      
+      if (cap_survival) {
+        surv_sums = survival_col_sums(theprophecy, F_mat, as<RObject>(core_list[the_foreseen]));
+      }
       
       for (int j = 0; j < n_dyn_elems; j++) { // Density dependence
         time_delay = dyn_delay(j);
@@ -621,16 +725,12 @@ namespace AdaptUtils {
             changing_element = 0.0;
           }
         } else if (substoch == 2 && dyn_type(j) == 1) {
-          arma::vec given_col = theprophecy.col(dyn_index_col(j));
-          arma::uvec gc_negs = find(given_col < 0.0);
-          arma::uvec gc_pos = find(given_col > 0.0);
-          
-          double barnyard_antics = sum(given_col(gc_pos)) -
-            theprophecy(dyn_index321(j)) + changing_element;
+          double other_survival = surv_sums(dyn_index_col(j)) - theprophecy(dyn_index321(j));
+          if (other_survival < 0.0) other_survival = 0.0;
+          double barnyard_antics = other_survival + changing_element;
           
           if (barnyard_antics > 1.0 && changing_element > 0.0) {
-            double proposed_element = changing_element - barnyard_antics *
-              (changing_element / barnyard_antics);
+            double proposed_element = changing_element - (barnyard_antics - 1.0);
             
             if (proposed_element >= 0.0) {
               changing_element = proposed_element;
@@ -640,6 +740,7 @@ namespace AdaptUtils {
           } else if (changing_element < 0.0) {
             changing_element = 0.0;
           }
+          surv_sums(dyn_index_col(j)) = other_survival + changing_element;
         } else if (substoch > 0 && dyn_type(j) == 2) {
           if (changing_element < 0.0) {
             changing_element = 0.0;
@@ -729,22 +830,44 @@ namespace AdaptUtils {
       arma::sp_mat sparse_prophecy;
       sparse_prophecy = as<arma::sp_mat>(sparse_list[the_foreseen]);
       
+      if (cap_survival) {
+        surv_sums = survival_col_sums(sparse_prophecy, F_mat, as<RObject>(core_list[the_foreseen]));
+      }
+      
+      // Matrix elements are altered directly in compressed column format, because
+      // repeated element access forces armadillo to rebuild the whole matrix
+      sparse_prophecy.sync();
+      const arma::uword sp_n_rows = sparse_prophecy.n_rows;
+      const arma::uword* sp_col_ptrs = sparse_prophecy.col_ptrs;
+      const arma::uword* sp_row_indices = sparse_prophecy.row_indices;
+      double* sp_values = arma::access::rwp(sparse_prophecy.values);
+      
       for (int j = 0; j < n_dyn_elems; j++) { // Density dependence
+        const arma::uword elem_col = dyn_index321(j) / sp_n_rows;
+        const arma::uword elem_row = dyn_index321(j) % sp_n_rows;
+        const arma::uword* col_start = sp_row_indices + sp_col_ptrs[elem_col];
+        const arma::uword* col_end = sp_row_indices + sp_col_ptrs[elem_col + 1];
+        const arma::uword* found_elem = std::lower_bound(col_start, col_end, elem_row);
+        
+        const bool elem_exists = (found_elem != col_end && *found_elem == elem_row);
+        const arma::uword elem_pos = found_elem - sp_row_indices;
+        const double current_element = elem_exists ? sp_values[elem_pos] : 0.0;
+        
         time_delay = dyn_delay(j);
         if (time_delay > 0) time_delay = time_delay - 1;
         
         pop_size = delay_N;
         
         if (dyn_style(j) == 1) { // Ricker
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             dyn_alpha(j) * exp((-1*dyn_beta(j)) * pop_size); // Fi*ALPHA*exp(-BETA*n)
           
         } else if (dyn_style(j) == 2) { // Beverton-Holt
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             dyn_alpha(j) / (1 + dyn_beta(j) * pop_size); // Fi*ALPHA/(1+BETA*n)
           
         } else if (dyn_style(j) == 3) { // Usher function
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             (1 / (1 + exp(dyn_alpha(j) * pop_size + dyn_beta(j)))); // Fi*(1 / (1 + exp(alpha*N+b)))
           
         } else if (dyn_style(j) == 4) { // Logistic function
@@ -752,16 +875,16 @@ namespace AdaptUtils {
           if (dyn_beta(j) > 0.0 && pop_size > dyn_alpha(j)) {
             used_popsize = dyn_alpha(j);
           }
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             (1 - used_popsize / dyn_alpha(j)); // Fi*(1 - ALPHA/n)
         } else if (dyn_style(j) == 5) { // Additive limit function
           additive_limit_enforced = true;
           
-          changing_element = sparse_prophecy(dyn_index321(j)); 
+          changing_element = current_element; 
         } else if (dyn_style(j) == 6) {
           additive_limit_enforced = true;
           
-          changing_element = sparse_prophecy(dyn_index321(j));
+          changing_element = current_element; 
         }
         
         if (substoch == 1 && dyn_type(j) == 1) {
@@ -771,16 +894,12 @@ namespace AdaptUtils {
             changing_element = 0.0;
           }
         } else if (substoch == 2 && dyn_type(j) == 1) {
-          arma::vec given_col = arma::vec(sparse_prophecy.col(dyn_index_col(j)));
-          arma::uvec gc_negs = find(given_col < 0.0);
-          arma::uvec gc_pos = find(given_col > 0.0);
-          
-          double barnyard_antics = sum(given_col(gc_pos)) -
-            sparse_prophecy(dyn_index321(j)) + changing_element;
+          double other_survival = surv_sums(dyn_index_col(j)) - current_element;
+          if (other_survival < 0.0) other_survival = 0.0;
+          double barnyard_antics = other_survival + changing_element;
           
           if (barnyard_antics > 1.0 && changing_element > 0.0) {
-            double proposed_element = changing_element - barnyard_antics *
-              (changing_element / barnyard_antics);
+            double proposed_element = changing_element - (barnyard_antics - 1.0);
             
             if (proposed_element >= 0.0) {
               changing_element = proposed_element;
@@ -790,20 +909,21 @@ namespace AdaptUtils {
           } else if (changing_element < 0.0) {
             changing_element = 0.0;
           }
+          surv_sums(dyn_index_col(j)) = other_survival + changing_element;
         } else if (substoch > 0 && dyn_type(j) == 2) {
           if (changing_element < 0.0) {
             changing_element = 0.0;
           }
         }
-        sparse_prophecy(dyn_index321(j)) = changing_element;
+        if (elem_exists) sp_values[elem_pos] = changing_element;
         
         if (allow_warnings) {
-          if (dyn_type(j) == 1 && sparse_prophecy(dyn_index321(j)) > 1.0 && !warn_trigger_1) {
+          if (dyn_type(j) == 1 && changing_element > 1.0 && !warn_trigger_1) {
             warn_trigger_1 = true;
             Rf_warningcall(R_NilValue,
               "Some probabilities with value > 1.0 produced during density adjustment.");
               
-          } else if (sparse_prophecy(dyn_index321(j)) < 0.0 && !warn_trigger_neg) {
+          } else if (changing_element < 0.0 && !warn_trigger_neg) {
             warn_trigger_neg = true;
             Rf_warningcall(R_NilValue,
               "Some matrix elements with value < 0.0 produced during density adjustment.");
@@ -904,6 +1024,9 @@ namespace AdaptUtils {
   //' send warnings if estimated values fall outside of the realm of possibility.
   //' @param err_check A Boolean value indicating whether to store projection
   //' matrices themselves in memory.
+  //' @param F_mat The fecundity matrix associated with the A matrix used. If
+  //' provided, then fecundity is excluded when limiting survival under
+  //' \code{substoch = 2}. Defaults to \code{NULL}.
   //' 
   //' @return A one-column matrix in which showing the number of individuals in
   //' each stage across time.
@@ -917,11 +1040,11 @@ namespace AdaptUtils {
   inline void proj3dens_inv(arma::vec& proj_vec, arma::mat& prophesized_mat,
     arma::sp_mat& prophesized_sp, const arma::vec& start_vec,
     DataFrame& sge_current, const List& core_list, const double delay_N,
-    const int the_foreseen,
-    bool integeronly, int substoch, const Rcpp::DataFrame& dens_input,
-    const Rcpp::List& dens_index, bool sparse_auto, bool sparse,
-    bool sparse_input = false, bool allow_warnings = false,
-    bool err_check = false) {
+    const int the_foreseen, bool integeronly, int substoch,
+    const Rcpp::DataFrame& dens_input, const Rcpp::List& dens_index,
+    bool sparse_auto, bool sparse, bool sparse_input = false,
+    bool allow_warnings = false, bool err_check = false,
+    const RObject F_mat = R_NilValue) {
     
     int sparse_switch {0};
     int time_delay {1};
@@ -963,12 +1086,20 @@ namespace AdaptUtils {
     
     double changing_element {0.0};
     
+    // Column sums of survival transitions, used to limit survival if substoch = 2
+    bool cap_survival = (substoch == 2 && any(dyn_type == 1));
+    arma::vec surv_sums;
+    
     bool additive_limit_enforced {false};
     
     if (sparse_switch == 0 && !sparse_input) {
       // Dense matrix projection
       theprophecy = as<arma::mat>(core_list[(the_foreseen)]);
       Amat_alter(theprophecy, sge_current);
+      
+      if (cap_survival) {
+        surv_sums = survival_col_sums(theprophecy, F_mat, as<RObject>(core_list[the_foreseen]));
+      }
       
       for (int j = 0; j < n_dyn_elems; j++) { // Density dependence
         time_delay = dyn_delay(j);
@@ -1012,16 +1143,12 @@ namespace AdaptUtils {
             changing_element = 0.0;
           }
         } else if (substoch == 2 && dyn_type(j) == 1) {
-          arma::vec given_col = theprophecy.col(dyn_index_col(j));
-          arma::uvec gc_negs = find(given_col < 0.0);
-          arma::uvec gc_pos = find(given_col > 0.0);
-          
-          double barnyard_antics = sum(given_col(gc_pos)) -
-            theprophecy(dyn_index321(j)) + changing_element;
+          double other_survival = surv_sums(dyn_index_col(j)) - theprophecy(dyn_index321(j));
+          if (other_survival < 0.0) other_survival = 0.0;
+          double barnyard_antics = other_survival + changing_element;
           
           if (barnyard_antics > 1.0 && changing_element > 0.0) {
-            double proposed_element = changing_element - barnyard_antics *
-              (changing_element / barnyard_antics);
+            double proposed_element = changing_element - (barnyard_antics - 1.0);
             
             if (proposed_element >= 0.0) {
               changing_element = proposed_element;
@@ -1031,6 +1158,7 @@ namespace AdaptUtils {
           } else if (changing_element < 0.0) {
             changing_element = 0.0;
           }
+          surv_sums(dyn_index_col(j)) = other_survival + changing_element;
         } else if (substoch > 0 && dyn_type(j) == 2) {
           if (changing_element < 0.0) {
             changing_element = 0.0;
@@ -1119,22 +1247,44 @@ namespace AdaptUtils {
       sparse_prophecy = as<arma::sp_mat>(sparse_list[the_foreseen]);
       sp_Amat_alter(sparse_prophecy, sge_current);
       
+      if (cap_survival) {
+        surv_sums = survival_col_sums(sparse_prophecy, F_mat, as<RObject>(core_list[the_foreseen]));
+      }
+      
+      // Matrix elements are altered directly in compressed column format, because
+      // repeated element access forces armadillo to rebuild the whole matrix
+      sparse_prophecy.sync();
+      const arma::uword sp_n_rows = sparse_prophecy.n_rows;
+      const arma::uword* sp_col_ptrs = sparse_prophecy.col_ptrs;
+      const arma::uword* sp_row_indices = sparse_prophecy.row_indices;
+      double* sp_values = arma::access::rwp(sparse_prophecy.values);
+      
       for (int j = 0; j < n_dyn_elems; j++) { // Density dependence
+        const arma::uword elem_col = dyn_index321(j) / sp_n_rows;
+        const arma::uword elem_row = dyn_index321(j) % sp_n_rows;
+        const arma::uword* col_start = sp_row_indices + sp_col_ptrs[elem_col];
+        const arma::uword* col_end = sp_row_indices + sp_col_ptrs[elem_col + 1];
+        const arma::uword* found_elem = std::lower_bound(col_start, col_end, elem_row);
+        
+        const bool elem_exists = (found_elem != col_end && *found_elem == elem_row);
+        const arma::uword elem_pos = found_elem - sp_row_indices;
+        const double current_element = elem_exists ? sp_values[elem_pos] : 0.0;
+        
         time_delay = dyn_delay(j);
         if (time_delay > 0) time_delay = time_delay - 1;
         
         pop_size = delay_N;
         
         if (dyn_style(j) == 1) { // Ricker
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             dyn_alpha(j) * exp((-1*dyn_beta(j)) * pop_size); // Fi*ALPHA*exp(-BETA*n)
           
         } else if (dyn_style(j) == 2) { // Beverton-Holt
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             dyn_alpha(j) / (1 + dyn_beta(j) * pop_size); // Fi*ALPHA/(1+BETA*n)
           
         } else if (dyn_style(j) == 3) { // Usher function
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             (1 / (1 + exp(dyn_alpha(j) * pop_size + dyn_beta(j)))); // Fi*(1 / (1 + exp(alpha*N+b)))
           
         } else if (dyn_style(j) == 4) { // Logistic function
@@ -1142,16 +1292,16 @@ namespace AdaptUtils {
           if (dyn_beta(j) > 0.0 && pop_size > dyn_alpha(j)) {
             used_popsize = dyn_alpha(j);
           }
-          changing_element = sparse_prophecy(dyn_index321(j)) * 
+          changing_element = current_element * 
             (1 - used_popsize / dyn_alpha(j)); // Fi*(1 - ALPHA/n)
         } else if (dyn_style(j) == 5) { // Additive limit function
           additive_limit_enforced = true;
           
-          changing_element = sparse_prophecy(dyn_index321(j));
+          changing_element = current_element;
         } else if (dyn_style(j) == 6) {
           additive_limit_enforced = true;
           
-          changing_element = sparse_prophecy(dyn_index321(j));
+          changing_element = current_element;
         }
         
         if (substoch == 1 && dyn_type(j) == 1) {
@@ -1161,16 +1311,12 @@ namespace AdaptUtils {
             changing_element = 0.0;
           }
         } else if (substoch == 2 && dyn_type(j) == 1) {
-          arma::vec given_col = arma::vec(sparse_prophecy.col(dyn_index_col(j)));
-          arma::uvec gc_negs = find(given_col < 0.0);
-          arma::uvec gc_pos = find(given_col > 0.0);
-          
-          double barnyard_antics = sum(given_col(gc_pos)) -
-            sparse_prophecy(dyn_index321(j)) + changing_element;
+          double other_survival = surv_sums(dyn_index_col(j)) - current_element;
+          if (other_survival < 0.0) other_survival = 0.0;
+          double barnyard_antics = other_survival + changing_element;
           
           if (barnyard_antics > 1.0 && changing_element > 0.0) {
-            double proposed_element = changing_element - barnyard_antics *
-              (changing_element / barnyard_antics);
+            double proposed_element = changing_element - (barnyard_antics - 1.0);
             
             if (proposed_element >= 0.0) {
               changing_element = proposed_element;
@@ -1180,20 +1326,21 @@ namespace AdaptUtils {
           } else if (changing_element < 0.0) {
             changing_element = 0.0;
           }
+          surv_sums(dyn_index_col(j)) = other_survival + changing_element;
         } else if (substoch > 0 && dyn_type(j) == 2) {
           if (changing_element < 0.0) {
             changing_element = 0.0;
           }
         }
-        sparse_prophecy(dyn_index321(j)) = changing_element;
+        if (elem_exists) sp_values[elem_pos] = changing_element;
         
         if (allow_warnings) {
-          if (dyn_type(j) == 1 && sparse_prophecy(dyn_index321(j)) > 1.0 && !warn_trigger_1) {
+          if (dyn_type(j) == 1 && changing_element > 1.0 && !warn_trigger_1) {
             warn_trigger_1 = true;
             Rf_warningcall(R_NilValue,
               "Some probabilities with value > 1.0 produced during density adjustment.");
               
-          } else if (sparse_prophecy(dyn_index321(j)) < 0.0 && !warn_trigger_neg) {
+          } else if (changing_element < 0.0 && !warn_trigger_neg) {
             warn_trigger_neg = true;
             Rf_warningcall(R_NilValue,
               "Some matrix elements with value < 0.0 produced during density adjustment.");
@@ -2461,7 +2608,7 @@ namespace AdaptUtils {
           }
           
           double Lyapunov_estimate = log_growth_rate(used_N);
-          if (round && (abs(Lyapunov_estimate) <= threshold)) Lyapunov_estimate = 0.;
+          if (round && (std::abs(Lyapunov_estimate) <= threshold)) Lyapunov_estimate = 0.;
           
           Lyap_var(Lyap_counter) = Lyap_var_orig(l);
           Lyap_rep(Lyap_counter) = i+1;
@@ -4082,6 +4229,8 @@ namespace AdaptUtils {
       StringVector stage3 = as<StringVector>(agestages["stage"]);
       StringVector stage2 = as<StringVector>(agestages["stage"]);
       IntegerVector age2 = as<IntegerVector>(agestages["age"]);
+      IntegerVector di_type = as<IntegerVector>(dens_input["type"]);
+      int first_age = min(age2);
       int agst_size = stage3.length();
       
       arma::uvec agst_s3(agst_size, fill::zeros);
@@ -4141,6 +4290,14 @@ namespace AdaptUtils {
             }
           }
         }
+        
+        // Offspring are always in the first age
+        if (di_type(j) == 2) {
+          for (int k = 0; k < agst_size; k++) {
+            agst_a3(k) = (age2(k) == first_age) ? 1 : 0;
+          }
+        }
+        
         if (sum(agst_a3) == 0) {
           throw Rcpp::exception("Ages in density frame do not match stageframe.", false);
         }

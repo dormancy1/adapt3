@@ -3000,10 +3000,12 @@ namespace AdaptMats {
     List output;
     if (!sparse) {
       arma::mat amatrix = survtransmat + fectransmat;
-      output = List::create(Named("A") = amatrix);
+      output = List::create(Named("A") = amatrix, Named("U") = survtransmat,
+        Named("F") = fectransmat);
     } else {
       arma::sp_mat amatrix_sp = survtransmat_sp + fectransmat_sp;
-      output = List::create(Named("A") = amatrix_sp);
+      output = List::create(Named("A") = amatrix_sp,
+        Named("U") = survtransmat_sp, Named("F") = fectransmat_sp);
     }
     
     return output;
